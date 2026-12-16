@@ -1040,14 +1040,14 @@
       });
     }
 
-    function setupDataConn(conn) {
+        function setupDataConn(conn) {
       conn.on("open", function() {
         dataConns[conn.peer] = conn;
         sendMyState(conn);
         if (localStream) handleMediaCall(peer.call(conn.peer, localStream));
       });
       conn.on("data", function(data) {
-                if (data.type === "pos") {
+        if (data.type === "pos") {
           remoteUsers[conn.peer] = {
             name: data.name,
             x: data.x,
@@ -1061,8 +1061,11 @@
           };
           updateAudioVideoVisibility();
         } else if (data.type === "chat") {
-        const msg = data.fullText || (data.sender + ": " + data.text);
-        addDanmaku(msg, data.color || "#111827", data.size || 20);
+          const senderInfo = remoteUsers[conn.peer];
+          if (senderInfo && (senderInfo.floor || "1F") === currentFloor && (senderInfo.zoneId || "corridor") === myCurrentZoneId) {
+            const msg = data.fullText || (data.sender + ": " + data.text);
+            addDanmaku(msg, data.color || "#111827", data.size || 20);
+          }
         }
       });
       conn.on("close", function() {
@@ -1071,6 +1074,7 @@
         removeVideoTile(conn.peer);
       });
     }
+
 
     function sendMyState(targetConn) {
             const payload = {
