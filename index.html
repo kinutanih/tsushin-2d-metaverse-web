@@ -1340,15 +1340,25 @@
         // --- フェーズ4-2：2Dキャラクターアバター描画関数 ---
         const avatarImgCache = {};
 
-    function drawCharacterAvatar(x, y, name, avatar, dirX, dirY, isTeacher) {
-      const av = avatar || { hair: "#1e293b", cloth: "#2563eb", acc: "none" };
-      const clothColor = isTeacher ? "#dc2626" : av.cloth;
+        function drawCharacterAvatar(x, y, name, avatar, dirX, dirY, isTeacher) {
+      const av = avatar || { hair: "#1e293b", hairLen: "short", cloth: "#2563eb", acc: "none" };
+      const clothColor = av.cloth || (isTeacher ? "#dc2626" : "#2563eb");
 
       // 足元の影
       ctx.beginPath();
       ctx.ellipse(x, y + 18, 16, 7, 0, 0, Math.PI * 2);
       ctx.fillStyle = "rgba(0, 0, 0, 0.2)";
       ctx.fill();
+
+      // 後ろ髪（ミディアム・ロングの場合は体より奥に描画）
+      if (!av.faceImg && (av.hairLen === "medium" || av.hairLen === "long")) {
+        const hairH = av.hairLen === "long" ? 36 : 24;
+        const hairW = av.hairLen === "long" ? 36 : 32;
+        ctx.beginPath();
+        ctx.roundRect(x - hairW / 2, y - 16, hairW, hairH, 10);
+        ctx.fillStyle = av.hair;
+        ctx.fill();
+      }
 
       // 体（胴体・服）
       ctx.beginPath();
@@ -1391,14 +1401,13 @@
         }
         ctx.restore();
 
-        // 画像の白フチ枠
         ctx.beginPath();
         ctx.arc(x, y - 13, 16, 0, Math.PI * 2);
         ctx.strokeStyle = "#ffffff";
         ctx.lineWidth = 2.5;
         ctx.stroke();
       } else {
-        // 標準イラスト顔（肌色・髪・目）
+        // 標準イラスト顔
         ctx.beginPath();
         ctx.arc(x, y - 12, 14, 0, Math.PI * 2);
         ctx.fillStyle = "#fed7aa";
@@ -1407,17 +1416,19 @@
         ctx.lineWidth = 2;
         ctx.stroke();
 
+        // 前髪・頭頂部の髪
         ctx.beginPath();
         ctx.arc(x, y - 14, 14.5, Math.PI, Math.PI * 2);
         ctx.fillStyle = av.hair;
         ctx.fill();
 
+        // 動く目
         ctx.fillStyle = "#0f172a";
         ctx.beginPath(); ctx.arc(x - 4.5 + lookX, y - 11 + lookY, 2.2, 0, Math.PI * 2); ctx.fill();
         ctx.beginPath(); ctx.arc(x + 4.5 + lookX, y - 11 + lookY, 2.2, 0, Math.PI * 2); ctx.fill();
       }
 
-      // アクセサリー描画（画像アイコンの上にも重ねられる）
+      // アクセサリー描画
       if (av.acc === "glasses") {
         ctx.strokeStyle = "#1e293b";
         ctx.lineWidth = 1.8;
@@ -1446,8 +1457,6 @@
       ctx.textAlign = "center";
       ctx.fillText(name, x, y - 37);
     }
-
-
 
     let frameCount = 0;
     function gameLoop() {
