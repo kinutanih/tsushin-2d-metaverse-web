@@ -212,6 +212,51 @@
       justify-content: center;
     }
 
+        /* フェーズ4-2：アバター着せ替えモーダル */
+    .avatar-btn {
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      font-size: 0.78rem;
+      font-weight: bold;
+      color: #1e293b;
+      cursor: pointer;
+      flex: none;
+    }
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.5);
+      z-index: 300;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+    }
+    .modal-overlay.active { display: flex; }
+    .modal-card {
+      background: white;
+      width: 100%;
+      max-width: 360px;
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+    }
+    .custom-group { margin-bottom: 14px; }
+    .custom-label { font-size: 0.82rem; font-weight: bold; color: #475569; margin-bottom: 6px; display: block; }
+    .swatch-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .swatch {
+      width: 32px; height: 32px; border-radius: 50%; border: 2px solid #cbd5e1;
+      cursor: pointer; transition: transform 0.1s;
+    }
+    .swatch.selected { border: 3px solid #0f172a; transform: scale(1.15); }
+    .acc-chip {
+      padding: 6px 12px; border-radius: 8px; border: 1px solid #cbd5e1;
+      background: #f8fafc; font-size: 0.8rem; font-weight: bold; cursor: pointer; flex: none;
+    }
+    .acc-chip.selected { background: var(--primary); color: white; border-color: var(--primary); }
+
   </style>
 </head>
 <body>
