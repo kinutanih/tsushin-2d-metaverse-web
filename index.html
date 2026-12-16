@@ -950,6 +950,164 @@
       danmakuList.push({ text: text, x: w + 20, y: 60 + Math.random() * (h - 140), speed: 2.5 + Math.random() * 1.2, color: color || "#111827" });
     }
 
+        // --- フェーズ4-1：校舎・家具のグラフィック描画関数 ---
+    function drawSchoolBackground() {
+      // 木目フローリング調の廊下ベース
+      ctx.fillStyle = "#f1e8dc";
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+
+      // フローリングの板目ライン
+      ctx.strokeStyle = "#e2d4c0";
+      ctx.lineWidth = 1.5;
+      for (let gy = 0; gy <= WORLD_H; gy += 40) {
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(WORLD_W, gy); ctx.stroke();
+      }
+      for (let gx = 0; gx <= WORLD_W; gx += 160) {
+        for (let gy = 0; gy < WORLD_H; gy += 40) {
+          const offset = (gy / 40) % 2 === 0 ? 0 : 80;
+          ctx.beginPath(); ctx.moveTo(gx + offset, gy); ctx.lineTo(gx + offset, gy + 40); ctx.stroke();
+        }
+      }
+
+      // 校舎の外壁フレーム
+      ctx.strokeStyle = "#78716c";
+      ctx.lineWidth = 8;
+      ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
+
+      // 中央下部に「階段・フロア案内マット」を描画
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillRect(630, 880, 140, 80);
+      ctx.strokeStyle = "#64748b";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(630, 880, 140, 80);
+      for (let s = 1; s < 5; s++) {
+        ctx.beginPath();
+        ctx.moveTo(630, 880 + s * 16);
+        ctx.lineTo(770, 880 + s * 16);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "#334155";
+      ctx.font = "bold 12px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("階段 / エレベーター (" + currentFloor + ")", 700, 872);
+    }
+
+    function drawRoomFurniture(z) {
+      // 部屋の影（立体感）
+      ctx.fillStyle = "rgba(0, 0, 0, 0.08)";
+      ctx.fillRect(z.x + 6, z.y + 6, z.w, z.h);
+
+      if (z.type === "Meet") {
+        // --- 講義室の床・壁 ---
+        ctx.fillStyle = "#eff6ff";
+        ctx.fillRect(z.x, z.y, z.w, z.h);
+        ctx.strokeStyle = "#2563eb";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(z.x, z.y, z.w, z.h);
+
+        // 黒板（上部中央）
+        const bw = Math.min(z.w * 0.65, 280);
+        const bx = z.x + (z.w - bw) / 2;
+        const by = z.y + 8;
+        ctx.fillStyle = "#14532d"; // 深い緑
+        ctx.fillRect(bx, by, bw, 16);
+        ctx.strokeStyle = "#92400e"; // 木枠
+        ctx.lineWidth = 3;
+        ctx.strokeRect(bx, by, bw, 16);
+
+        // 教卓（黒板の前）
+        ctx.fillStyle = "#b45309";
+        ctx.fillRect(z.x + z.w / 2 - 35, by + 26, 70, 22);
+        ctx.strokeStyle = "#78350f";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(z.x + z.w / 2 - 35, by + 26, 70, 22);
+
+        // 生徒用の学習机を部屋のサイズに合わせて自動整列
+        const startX = z.x + 45;
+        const startY = z.y + 105;
+        const endX = z.x + z.w - 45;
+        const endY = z.y + z.h - 35;
+        for (let dy = startY; dy <= endY; dy += 68) {
+          for (let dx = startX; dx <= endX; dx += 85) {
+            // 椅子
+            ctx.fillStyle = "#94a3b8";
+            ctx.fillRect(dx - 14, dy + 14, 28, 10);
+            // 机
+            ctx.fillStyle = "#fde68a";
+            ctx.fillRect(dx - 24, dy - 10, 48, 24);
+            ctx.strokeStyle = "#d97706";
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(dx - 24, dy - 10, 48, 24);
+          }
+        }
+
+        // 部屋名プレート
+        ctx.fillStyle = "#1e3a8a";
+        ctx.font = "bold 16px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(z.name, z.x + z.w / 2, z.y + 76);
+
+      } else {
+        // --- 談話室・フリースペースの床 ---
+        ctx.fillStyle = "#f0fdf4";
+        ctx.fillRect(z.x, z.y, z.w, z.h);
+        ctx.strokeStyle = "#16a34a";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(z.x, z.y, z.w, z.h);
+
+        // 中央のラグマット（円形）
+        const cx = z.x + z.w / 2;
+        const cy = z.y + z.h / 2 + 12;
+        const rugR = Math.min(z.w, z.h) * 0.34;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rugR, 0, Math.PI * 2);
+        ctx.fillStyle = "#dcfce7";
+        ctx.fill();
+        ctx.strokeStyle = "#86efac";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // 丸テーブル
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.min(34, rugR * 0.45), 0, Math.PI * 2);
+        ctx.fillStyle = "#d97706";
+        ctx.fill();
+        ctx.strokeStyle = "#92400e";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // 周りのクッション椅子（4方向）
+        const chairDist = Math.min(54, rugR * 0.72);
+        const angles = [0, Math.PI / 2, Math.PI, Math.PI * 1.5];
+        angles.forEach(function(ang) {
+          const chX = cx + Math.cos(ang) * chairDist;
+          const chY = cy + Math.sin(ang) * chairDist;
+          ctx.beginPath();
+          ctx.arc(chX, chY, 12, 0, Math.PI * 2);
+          ctx.fillStyle = "#fb923c";
+          ctx.fill();
+          ctx.strokeStyle = "#ea580c";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        });
+
+        // 左上・右上の観葉植物
+        [z.x + 22, z.x + z.w - 22].forEach(function(px) {
+          const py = z.y + 24;
+          ctx.beginPath(); ctx.arc(px, py, 13, 0, Math.PI * 2);
+          ctx.fillStyle = "#15803d"; ctx.fill();
+          ctx.beginPath(); ctx.arc(px - 3, py - 3, 7, 0, Math.PI * 2);
+          ctx.fillStyle = "#4ade80"; ctx.fill();
+        });
+
+        // 部屋名プレート
+        ctx.fillStyle = "#14532d";
+        ctx.font = "bold 16px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(z.name, z.x + z.w / 2, z.y + 28);
+      }
+    }
+
     let frameCount = 0;
     function gameLoop() {
       const rect = canvas.getBoundingClientRect();
@@ -1010,28 +1168,9 @@
       ctx.scale(camera.zoom, camera.zoom);
       ctx.translate(-camera.x, -camera.y);
 
-      ctx.fillStyle = "#f8fafc";
-      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-      ctx.strokeStyle = "#e2e8f0";
-      ctx.lineWidth = 1;
-      for (let gx = 0; gx <= WORLD_W; gx += 100) {
-        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, WORLD_H); ctx.stroke();
-      }
-      for (let gy = 0; gy <= WORLD_H; gy += 100) {
-        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(WORLD_W, gy); ctx.stroke();
-      }
-      ctx.strokeStyle = "#94a3b8";
-      ctx.lineWidth = 4;
-      ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
+          drawSchoolBackground();
+    floorZones.forEach(function(z) { drawRoomFurniture(z); });
 
-      floorZones.forEach(function(z) {
-        ctx.fillStyle = (z.type === "Meet") ? "#dbeafe" : "#dcfce7";
-        ctx.fillRect(z.x, z.y, z.w, z.h);
-        ctx.strokeStyle = (z.type === "Meet") ? "#3b82f6" : "#22c55e";
-        ctx.lineWidth = 4; ctx.strokeRect(z.x, z.y, z.w, z.h);
-        ctx.fillStyle = "#1e293b"; ctx.font = "bold 18px sans-serif"; ctx.textAlign = "center";
-        ctx.fillText(z.name, z.x + z.w / 2, z.y + 32);
-      });
 
       if (dist > 5) {
         ctx.beginPath(); ctx.arc(player.targetX, player.targetY, 10, 0, Math.PI * 2);
