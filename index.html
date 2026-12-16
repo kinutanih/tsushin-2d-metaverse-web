@@ -991,12 +991,16 @@
       const barLecture = document.getElementById("bar-lecture"); const barLounge = document.getElementById("bar-lounge");
       if (currentZoneObj && currentZoneObj.type === "Meet") {
         barLecture.classList.add("active"); barLounge.classList.remove("active");
-        document.getElementById("meet-link-btn").href = (currentCourseObj && currentCourseObj.meetUrl) ? currentCourseObj.meetUrl : "https://google.com";
+        // 優先順位：①部屋の専用MeetURL → ②予約講座のMeetURL → ③デフォルトMeetトップ
+        let targetMeetUrl = "https://google.com";
+        if (currentZoneObj.meetUrl) {
+          targetMeetUrl = currentZoneObj.meetUrl;
+        } else if (currentCourseObj && currentCourseObj.meetUrl) {
+          targetMeetUrl = currentCourseObj.meetUrl;
+        }
+        document.getElementById("meet-link-btn").href = targetMeetUrl;
       } else if (currentZoneObj && currentZoneObj.type === "P2P") {
-        barLecture.classList.remove("active"); barLounge.classList.add("active");
-      } else {
-        barLecture.classList.remove("active"); barLounge.classList.remove("active");
-      }
+
 
       ctx.fillStyle = "#cbd5e1";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
