@@ -277,10 +277,14 @@
     </div>
     <div id="tab-metaverse" class="tab-content">
       <div class="metaverse-box">
-        <div class="room-header-bar">
-          <span id="room-title">フリースペース</span>
-          <span id="zone-indicator">現在地: 廊下</span>
+        　div class="room-header-bar">
+          <span id="room-title" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:45%;">フリースペース</span>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <button class="avatar-btn" onclick="openAvatarModal()">👕 着せ替え</button>
+            <span id="zone-indicator">1F : 廊下</span>
+          </div>
         </div>
+
         <div id="bar-lecture" class="zone-action-bar">
           <span style="font-size:0.78rem;">📹 講義エリア：</span>
           <a id="meet-link-btn" href="#" target="_blank" class="action-btn meet">Google Meet 授業に参加する</a>
@@ -330,6 +334,28 @@
     <div class="nav-item" onclick="switchTab('metaverse', this)">🏫 2D教室</div>
     <div class="nav-item" id="nav-teacher" style="display: none;" onclick="switchTab('teacher', this)">👩‍🏫 出欠管理</div>
   </nav>
+
+    <!-- アバター着せ替えモーダル -->
+  <div id="avatar-modal" class="modal-overlay">
+    <div class="modal-card">
+      <h2 style="font-size: 1.05rem; margin-bottom: 14px;">👕 アバターの着せ替え</h2>
+      <div class="custom-group">
+        <span class="custom-label">髪の色</span>
+        <div class="swatch-row" id="hair-swatches"></div>
+      </div>
+      <div class="custom-group">
+        <span class="custom-label">服の色</span>
+        <div class="swatch-row" id="cloth-swatches"></div>
+      </div>
+      <div class="custom-group">
+        <span class="custom-label">アクセサリー</span>
+        <div class="swatch-row" id="acc-chips"></div>
+      </div>
+      <button class="btn-primary" style="width:100%; margin-top:8px;" onclick="closeAvatarModal()">決定して閉じる</button>
+    </div>
+  </div>
+
+
   <script>
     
     // ★1. 「全員」公開の方のGASウェブアプリURL（API通信用）
@@ -644,7 +670,66 @@
 
     let currentFloor = "1F";
     let camera = { x: 400, y: 400, zoom: 0.85 };
-    const player = { x: 400, y: 650, targetX: 400, targetY: 650, radius: 20, speed: 4.5, color: "#2563eb" };
+        const player = { x: 400, y: 650, targetX: 400, targetY: 650, radius: 20, speed: 4.5, dirX: 0, dirY: 1 };
+
+    // アバターの着せ替え設定（ローカルストレージ保存＋P2P同期）
+    let myAvatar = JSON.parse(localStorage.getItem("schooling_avatar") || "null") || {
+      hair: "#1e293b",
+      cloth: "#2563eb",
+      acc: "none"
+    };
+
+    const HAIR_COLORS = ["#1e293b", "#78350f", "#b45309", "#dc2626", "#2563eb", "#7c3aed", "#db2777"];
+    const CLOTH_COLORS = ["#2563eb", "#16a34a", "#dc2626", "#d97706", "#7c3aed", "#0891b2", "#475569"];
+    const ACCESSORIES = [
+      { id: "none", label: "なし" },
+      { id: "glasses", label: "👓 メガネ" },
+      { id: "cap", label: "🧢 帽子" },
+      { id: "ribbon", label: "🎀 リボン" }
+    ];
+
+    function openAvatarModal() {
+      const hairBox = document.getElementById("hair-swatches");
+      hairBox.innerHTML = "";
+      HAIR_COLORS.forEach(function(col) {
+        const div = document.createElement("div");
+        div.className = "swatch" + (myAvatar.hair === col ? " selected" : "");
+        div.style.background = col;
+        div.onclick = function() { myAvatar.hair = col; saveAvatarAndSync(); openAvatarModal(); };
+        hairBox.appendChild(div);
+      });
+
+      const clothBox = document.getElementById("cloth-swatches");
+      clothBox.innerHTML = "";
+      CLOTH_COLORS.forEach(function(col) {
+        const div = document.createElement("div");
+        div.className = "swatch" + (myAvatar.cloth === col ? " selected" : "");
+        div.style.background = col;
+        div.onclick = function() { myAvatar.cloth = col; saveAvatarAndSync(); openAvatarModal(); };
+        clothBox.appendChild(div);
+      });
+
+      const accBox = document.getElementById("acc-chips");
+      accBox.innerHTML = "";
+      ACCESSORIES.forEach(function(item) {
+        const btn = document.createElement("button");
+        btn.className = "acc-chip" + (myAvatar.acc === item.id ? " selected" : "");
+        btn.textContent = item.label;
+        btn.onclick = function() { myAvatar.acc = item.id; saveAvatarAndSync(); openAvatarModal(); };
+        accBox.appendChild(btn);
+      });
+
+      document.getElementById("avatar-modal").classList.add("active");
+    }
+
+    function closeAvatarModal() {
+      document.getElementById("avatar-modal").classList.remove("active");
+    }
+
+    function saveAvatarAndSync() {
+      localStorage.setItem("schooling_avatar", JSON.stringify(myAvatar));
+      sendMyState();
+    }
 
     let zones = [
       { id: "Z01", name: "大講義室（Google Meet授業）", type: "Meet", x: 100, y: 120, w: 500, h: 420, floor: "1F" },
@@ -834,14 +919,17 @@
         if (localStream) handleMediaCall(peer.call(conn.peer, localStream));
       });
       conn.on("data", function(data) {
-        if (data.type === "pos") {
+                if (data.type === "pos") {
           remoteUsers[conn.peer] = {
             name: data.name,
             x: data.x,
             y: data.y,
+            dirX: data.dirX || 0,
+            dirY: data.dirY !== undefined ? data.dirY : 1,
             floor: data.floor || "1F",
             zoneId: data.zoneId || "corridor",
-            color: data.isTeacher ? "#dc2626" : "#059669"
+            isTeacher: !!data.isTeacher,
+            avatar: data.avatar || { hair: "#1e293b", cloth: "#059669", acc: "none" }
           };
           updateAudioVideoVisibility();
         } else if (data.type === "chat") {
@@ -856,15 +944,19 @@
     }
 
     function sendMyState(targetConn) {
-      const payload = {
+            const payload = {
         type: "pos",
         name: (appData.user && appData.user.name) ? appData.user.name : "ゲスト",
         isTeacher: !!(appData.user && appData.user.isTeacher),
         x: Math.round(player.x),
         y: Math.round(player.y),
+        dirX: player.dirX,
+        dirY: player.dirY,
         floor: currentFloor,
-        zoneId: myCurrentZoneId
+        zoneId: myCurrentZoneId,
+        avatar: myAvatar
       };
+
       if (targetConn) { if (targetConn.open) targetConn.send(payload); }
       else { Object.values(dataConns).forEach(function(c) { if (c.open) c.send(payload); }); }
     }
@@ -1152,6 +1244,86 @@
         ctx.fillText(z.name, z.x + z.w / 2, z.y + 28);
       }
     }
+        // --- フェーズ4-2：2Dキャラクターアバター描画関数 ---
+    function drawCharacterAvatar(x, y, name, avatar, dirX, dirY, isTeacher) {
+      const av = avatar || { hair: "#1e293b", cloth: "#2563eb", acc: "none" };
+      const clothColor = isTeacher ? "#dc2626" : av.cloth;
+
+      // 足元の影
+      ctx.beginPath();
+      ctx.ellipse(x, y + 18, 16, 7, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.2)";
+      ctx.fill();
+
+      // 体（胴体・服）
+      ctx.beginPath();
+      ctx.roundRect(x - 14, y - 2, 28, 22, 8);
+      ctx.fillStyle = clothColor;
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // 教員の場合は白い襟とネクタイを描画
+      if (isTeacher) {
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath(); ctx.moveTo(x - 6, y - 2); ctx.lineTo(x + 6, y - 2); ctx.lineTo(x, y + 8); ctx.fill();
+        ctx.fillStyle = "#facc15";
+        ctx.fillRect(x - 2, y + 4, 4, 11);
+      }
+
+      // 頭（肌色）
+      ctx.beginPath();
+      ctx.arc(x, y - 12, 14, 0, Math.PI * 2);
+      ctx.fillStyle = "#fed7aa";
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // 髪の毛（上部ドーム）
+      ctx.beginPath();
+      ctx.arc(x, y - 14, 14.5, Math.PI, Math.PI * 2);
+      ctx.fillStyle = av.hair;
+      ctx.fill();
+
+      // 移動方向を向く目（左右2つ）
+      const lookX = (dirX || 0) * 3.5;
+      const lookY = (dirY || 0) * 2.5;
+      ctx.fillStyle = "#0f172a";
+      ctx.beginPath(); ctx.arc(x - 4.5 + lookX, y - 11 + lookY, 2.2, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(x + 4.5 + lookX, y - 11 + lookY, 2.2, 0, Math.PI * 2); ctx.fill();
+
+      // アクセサリー描画
+      if (av.acc === "glasses") {
+        ctx.strokeStyle = "#1e293b";
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(x - 9 + lookX, y - 14 + lookY, 7, 5);
+        ctx.strokeRect(x + 2 + lookX, y - 14 + lookY, 7, 5);
+        ctx.beginPath(); ctx.moveTo(x - 2 + lookX, y - 12 + lookY); ctx.lineTo(x + 2 + lookX, y - 12 + lookY); ctx.stroke();
+      } else if (av.acc === "cap") {
+        ctx.fillStyle = "#eab308";
+        ctx.beginPath(); ctx.arc(x, y - 20, 13, Math.PI, Math.PI * 2); ctx.fill();
+        ctx.fillRect(x - 14, y - 21, 28, 4);
+      } else if (av.acc === "ribbon") {
+        ctx.fillStyle = "#f43f5e";
+        ctx.beginPath(); ctx.moveTo(x, y - 26); ctx.lineTo(x - 9, y - 31); ctx.lineTo(x - 9, y - 21); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(x, y - 26); ctx.lineTo(x + 9, y - 31); ctx.lineTo(x + 9, y - 21); ctx.fill();
+      }
+
+      // 名前ラベル（白背景ピル型で見やすく表示）
+      ctx.font = "bold 13px sans-serif";
+      const textW = ctx.measureText(name).width;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+      ctx.beginPath();
+      ctx.roundRect(x - textW / 2 - 6, y - 48, textW + 12, 18, 9);
+      ctx.fill();
+
+      ctx.fillStyle = isTeacher ? "#b91c1c" : "#0f172a";
+      ctx.textAlign = "center";
+      ctx.fillText(name, x, y - 35);
+    }
+
 
     let frameCount = 0;
     function gameLoop() {
@@ -1162,10 +1334,14 @@
       }
 
       const dx = player.targetX - player.x; const dy = player.targetY - player.y; const dist = Math.hypot(dx, dy);
-      if (dist > player.speed) {
-        player.x += (dx / dist) * player.speed; player.y += (dy / dist) * player.speed;
-        if (frameCount % 4 === 0) sendMyState();
-      } else { player.x = player.targetX; player.y = player.targetY; }
+          if (dist > player.speed) {
+      player.dirX = dx / dist;
+      player.dirY = dy / dist;
+      player.x += player.dirX * player.speed;
+      player.y += player.dirY * player.speed;
+      if (frameCount % 4 === 0) sendMyState();
+    } else { player.x = player.targetX; player.y = player.targetY; }
+
       frameCount++;
 
       camera.x += (player.x - camera.x) * 0.12;
@@ -1225,22 +1401,15 @@
       }
 
 
-      Object.values(remoteUsers).forEach(function(u) {
+            Object.values(remoteUsers).forEach(function(u) {
         if ((u.floor || "1F") !== currentFloor) return;
-        ctx.beginPath(); ctx.arc(u.x, u.y, 20, 0, Math.PI * 2);
-        ctx.fillStyle = u.color || "#059669"; ctx.fill();
-        ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 3; ctx.stroke();
-        ctx.fillStyle = "#0f172a"; ctx.font = "bold 15px sans-serif"; ctx.textAlign = "center";
-        ctx.fillText(u.name, u.x, u.y - 28);
+        drawCharacterAvatar(u.x, u.y, u.name, u.avatar, u.dirX, u.dirY, u.isTeacher);
       });
 
-      ctx.beginPath(); ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
-      ctx.fillStyle = (appData.user && appData.user.isTeacher) ? "#dc2626" : player.color; ctx.fill();
-      ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 3; ctx.stroke();
-
       const pName = (appData.user && appData.user.name) ? appData.user.name : "ゲスト";
-      ctx.fillStyle = "#0f172a"; ctx.font = "bold 15px sans-serif"; ctx.textAlign = "center";
-      ctx.fillText(pName, player.x, player.y - player.radius - 10);
+      const amITeacher = !!(appData.user && appData.user.isTeacher);
+      drawCharacterAvatar(player.x, player.y, pName, myAvatar, player.dirX, player.dirY, amITeacher);
+
 
       ctx.restore();
 
