@@ -335,10 +335,13 @@
     <div class="nav-item" id="nav-teacher" style="display: none;" onclick="switchTab('teacher', this)">👩‍🏫 出欠管理</div>
   </nav>
 
-    <!-- アバター着せ替えモーダル -->
+    <!-- アバター着せ替えモーダル（リアルタイムプレビュー付き） -->
   <div id="avatar-modal" class="modal-overlay">
     <div class="modal-card">
-      <h2 style="font-size: 1.05rem; margin-bottom: 14px;">👕 アバターの着せ替え</h2>
+      <h2 style="font-size: 1.05rem; margin-bottom: 10px; text-align: center;">👕 アバターの着せ替え</h2>
+      <div style="display:flex; justify-content:center; margin-bottom:12px;">
+        <canvas id="avatarPreviewCanvas" width="120" height="120" style="background:#f1e8dc; border:2px solid #cbd5e1; border-radius:12px;"></canvas>
+      </div>
       <div class="custom-group">
         <span class="custom-label">髪の色</span>
         <div class="swatch-row" id="hair-swatches"></div>
@@ -354,6 +357,7 @@
       <button class="btn-primary" style="width:100%; margin-top:8px;" onclick="closeAvatarModal()">決定して閉じる</button>
     </div>
   </div>
+
 
 
   <script>
