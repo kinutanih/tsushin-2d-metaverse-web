@@ -639,16 +639,51 @@
       });
     }
 
-    function changeFloor(newFloor) {
+        function changeFloor(newFloor) {
       if (currentFloor === newFloor) return;
       currentFloor = newFloor;
       myCurrentZoneId = "corridor";
+
+      // 移動先の階のどの部屋にも重ならない「廊下」の安全な初期位置を計算
+      const targetFloorZones = zones.filter(function(z) { return (z.floor || "1F") === newFloor; });
+      let safeX = 700;
+      let safeY = 900;
+
+      // もし(700, 900)が部屋の中に入っていたら、ワールド外周の廊下座標を探す
+      const candidates = [
+        { x: 700, y: 900 },
+        { x: 700, y: 50 },
+        { x: 50, y: 500 },
+        { x: 1350, y: 500 },
+        { x: 700, y: 420 }
+      ];
+      for (let i = 0; i < candidates.length; i++) {
+        const c = candidates[i];
+        const isInsideAnyRoom = targetFloorZones.some(function(z) {
+          return c.x >= z.x && c.x <= z.x + z.w && c.y >= z.y && c.y <= z.y + z.h;
+        });
+        if (!isInsideAnyRoom) {
+          safeX = c.x;
+          safeY = c.y;
+          break;
+        }
+      }
+
+      // プレイヤー座標とカメラ位置を廊下へリセット
+      player.x = safeX;
+      player.y = safeY;
+      player.targetX = safeX;
+      player.targetY = safeY;
+      camera.x = safeX;
+      camera.y = safeY;
+
       if (isMicOn || isCamOn || isScreenOn) stopLocalMedia();
       renderFloorButtons();
       sendMyState();
       updateAudioVideoVisibility();
-      addDanmaku(currentFloor + " に移動しました", "#2563eb");
+      addDanmaku(currentFloor + " の廊下に移動しました", "#2563eb");
     }
+
 
     function changeZoom(delta) {
       camera.zoom = Math.max(0.45, Math.min(2.0, camera.zoom + delta));
