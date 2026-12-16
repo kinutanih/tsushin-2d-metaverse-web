@@ -160,6 +160,58 @@
     .chat-bar button {
       flex: 0 0 68px; border-radius: 20px; background: var(--primary); color: white; padding: 0;
     }
+    /* 階層切替＆ズーム操作オーバーレイ */
+    .floor-controls {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      z-index: 25;
+    }
+    .floor-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.92);
+      color: #1e293b;
+      border: 2px solid #cbd5e1;
+      font-size: 0.82rem;
+      font-weight: bold;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+      flex: none;
+    }
+    .floor-btn.active {
+      background: var(--primary);
+      color: white;
+      border-color: #1d4ed8;
+    }
+    .zoom-controls {
+      position: absolute;
+      bottom: 12px;
+      right: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      z-index: 25;
+    }
+    .zoom-btn {
+      width: 38px;
+      height: 38px;
+      padding: 0;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.92);
+      color: #1e293b;
+      border: 1px solid #cbd5e1;
+      font-size: 1.2rem;
+      font-weight: bold;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.15);
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
   </style>
 </head>
 <body>
@@ -194,9 +246,15 @@
           <button id="btn-screen" class="action-btn" onclick="toggleScreen()">🖥️ 画面共有</button>
         </div>
         <div class="canvas-wrapper">
+          <div id="floor-controls" class="floor-controls"></div>
+          <div class="zoom-controls">
+            <button class="zoom-btn" onclick="changeZoom(0.2)">＋</button>
+            <button class="zoom-btn" onclick="changeZoom(-0.2)">−</button>
+          </div>
           <canvas id="worldCanvas"></canvas>
           <div id="video-dock" class="video-dock"></div>
         </div>
+
         <form class="chat-bar" onsubmit="sendDanmaku(event)">
           <input type="text" id="chat-input" placeholder="タップ移動 / 弾幕コメントを入力..." maxlength="40" autocomplete="off">
           <button type="submit">送信</button>
@@ -216,6 +274,7 @@
           <button class="btn-primary" onclick="applyPreset('standard')">パターンA：標準（大講義室×1 ＋ 談話室×1）</button>
           <button class="btn-success" onclick="applyPreset('group')">パターンB：グループ学習（大講義室×1 ＋ 談話室A〜D×4）</button>
           <button class="btn-primary" style="background:#0d9488;" onclick="applyPreset('event')">パターンC：フリー交流（談話室 大・中・小×3）</button>
+          <button class="btn-primary" style="background:#7c3aed;" onclick="applyPreset('school3f')">パターンD：3階建て校舎（1F談話／2F班別／3F講義）</button>
         </div>
       </div>
 
@@ -306,6 +365,7 @@
         }
                 if (data.zones && data.zones.length > 0) {
           zones = data.zones;
+          renderFloorButtons();
         }
 
         renderCourses();
@@ -481,35 +541,48 @@
         parent.querySelectorAll(".att-btn").forEach(function(b) { b.disabled = false; });
       }
     }
-    async function applyPreset(type) {
+        async function applyPreset(type) {
       if (!confirm("空間レイアウトを変更しますか？（スプレッドシートの「空間設定」が上書きされます）")) return;
       let newZones = [];
       if (type === "standard") {
         newZones = [
-          { id: "Z01", name: "大講義室（Google Meet）", type: "Meet", x: 30, y: 30, w: 350, h: 300 },
-          { id: "Z02", name: "談話室（P2P交流）", type: "P2P", x: 420, y: 30, w: 350, h: 300 }
+          { id: "Z01", name: "大講義室（Google Meet）", type: "Meet", x: 100, y: 120, w: 500, h: 420, floor: "1F" },
+          { id: "Z02", name: "談話室（P2P交流）", type: "P2P", x: 660, y: 120, w: 500, h: 420, floor: "1F" }
         ];
       } else if (type === "group") {
         newZones = [
-          { id: "Z01", name: "大講義室（Meet）", type: "Meet", x: 25, y: 30, w: 320, h: 360 },
-          { id: "Z02", name: "談話室A（1班）", type: "P2P", x: 370, y: 30, w: 195, h: 170 },
-          { id: "Z03", name: "談話室B（2班）", type: "P2P", x: 580, y: 30, w: 195, h: 170 },
-          { id: "Z04", name: "談話室C（3班）", type: "P2P", x: 370, y: 220, w: 195, h: 170 },
-          { id: "Z05", name: "談話室D（4班）", type: "P2P", x: 580, y: 220, w: 195, h: 170 }
+          { id: "Z01", name: "大講義室（Meet）", type: "Meet", x: 80, y: 100, w: 460, h: 560, floor: "1F" },
+          { id: "Z02", name: "談話室A（1班）", type: "P2P", x: 580, y: 100, w: 340, h: 260, floor: "1F" },
+          { id: "Z03", name: "談話室B（2班）", type: "P2P", x: 950, y: 100, w: 340, h: 260, floor: "1F" },
+          { id: "Z04", name: "談話室C（3班）", type: "P2P", x: 580, y: 400, w: 340, h: 260, floor: "1F" },
+          { id: "Z05", name: "談話室D（4班）", type: "P2P", x: 950, y: 400, w: 340, h: 260, floor: "1F" }
         ];
       } else if (type === "event") {
         newZones = [
-          { id: "Z01", name: "メイン広場（P2P交流）", type: "P2P", x: 30, y: 30, w: 460, h: 360 },
-          { id: "Z02", name: "個別相談室1", type: "P2P", x: 510, y: 30, w: 260, h: 170 },
-          { id: "Z03", name: "個別相談室2", type: "P2P", x: 510, y: 220, w: 260, h: 170 }
+          { id: "Z01", name: "メイン広場（P2P交流）", type: "P2P", x: 100, y: 120, w: 680, h: 520, floor: "1F" },
+          { id: "Z02", name: "個別相談室1", type: "P2P", x: 830, y: 120, w: 420, h: 240, floor: "1F" },
+          { id: "Z03", name: "個別相談室2", type: "P2P", x: 830, y: 400, w: 420, h: 240, floor: "1F" }
+        ];
+      } else if (type === "school3f") {
+        newZones = [
+          { id: "Z101", name: "1F 生徒談話室（P2P）", type: "P2P", x: 120, y: 120, w: 560, h: 460, floor: "1F" },
+          { id: "Z102", name: "1F 個別相談ブース", type: "P2P", x: 740, y: 120, w: 420, h: 460, floor: "1F" },
+          { id: "Z201", name: "2F グループ学習室A", type: "P2P", x: 120, y: 100, w: 520, h: 340, floor: "2F" },
+          { id: "Z202", name: "2F グループ学習室B", type: "P2P", x: 700, y: 100, w: 520, h: 340, floor: "2F" },
+          { id: "Z203", name: "2F グループ学習室C", type: "P2P", x: 120, y: 480, w: 520, h: 340, floor: "2F" },
+          { id: "Z204", name: "2F グループ学習室D", type: "P2P", x: 700, y: 480, w: 520, h: 340, floor: "2F" },
+          { id: "Z301", name: "3F 大講義室（Google Meet）", type: "Meet", x: 180, y: 120, w: 960, h: 580, floor: "3F" }
         ];
       }
       const res = await callGasApi({ action: "saveRoomPreset", zones: newZones });
       alert(res.message);
       if (res.success) {
         zones = newZones;
+        currentFloor = "1F";
+        renderFloorButtons();
       }
     }
+
 
     function switchTab(tabName, navEl) {
       document.querySelectorAll(".tab-content").forEach(function(el) { el.classList.remove("active"); });
