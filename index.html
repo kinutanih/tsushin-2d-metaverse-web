@@ -342,6 +342,19 @@
       <div style="display:flex; justify-content:center; margin-bottom:12px;">
         <canvas id="avatarPreviewCanvas" width="120" height="120" style="background:#f1e8dc; border:2px solid #cbd5e1; border-radius:12px;"></canvas>
       </div>
+
+      <div class="custom-group">
+        <span class="custom-label">顔アイコン画像（任意・丸く切り抜かれます）</span>
+        <div style="display:flex; gap:6px; align-items:center;">
+          <label class="acc-chip" style="flex:1; text-align:center; background:#e0f2fe; border-color:#38bdf8; color:#0369a1;">
+            📷 画像を選ぶ
+            <input type="file" id="face-upload-input" accept="image/*" style="display:none;" onchange="handleFaceImageUpload(event)">
+          </label>
+          <button class="acc-chip" onclick="clearFaceImage()">標準に戻す</button>
+        </div>
+      </div>
+
+
       <div class="custom-group">
         <span class="custom-label">髪の色</span>
         <div class="swatch-row" id="hair-swatches"></div>
@@ -668,7 +681,7 @@
     }
 
     const canvas = document.getElementById("worldCanvas");
-    const ctx = canvas.getContext("2d");
+    let ctx = canvas.getContext("2d");
     const WORLD_W = 1400;
     const WORLD_H = 1000;
 
@@ -691,6 +704,25 @@
       { id: "cap", label: "🧢 帽子" },
       { id: "ribbon", label: "🎀 リボン" }
     ];
+
+        function renderAvatarPreview() {
+      const pCanvas = document.getElementById("avatarPreviewCanvas");
+      if (!pCanvas) return;
+      const pCtx = pCanvas.getContext("2d");
+      pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
+
+      // メインの描画先（ctx）を一時的にプレビューCanvasへ切り替えて2倍サイズで描画
+      const origCtx = ctx;
+      ctx = pCtx;
+      pCtx.save();
+      pCtx.translate(60, 75);
+      pCtx.scale(1.8, 1.8);
+      const pName = (appData.user && appData.user.name) ? appData.user.name : "プレビュー";
+      const amITeacher = !!(appData.user && appData.user.isTeacher);
+      drawCharacterAvatar(0, 0, pName, myAvatar, 0, 1, amITeacher);
+      pCtx.restore();
+      ctx = origCtx;
+    }
 
     function openAvatarModal() {
       const hairBox = document.getElementById("hair-swatches");
@@ -724,6 +756,7 @@
       });
 
       document.getElementById("avatar-modal").classList.add("active");
+      renderAvatarPreview();
     }
 
     function closeAvatarModal() {
@@ -732,8 +765,43 @@
 
     function saveAvatarAndSync() {
       localStorage.setItem("schooling_avatar", JSON.stringify(myAvatar));
+      renderAvatarPreview();
       sendMyState();
     }
+
+        function handleFaceImageUpload(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(ev) {
+        const img = new Image();
+        img.onload = function() {
+          // 64x64pxの正方形に中央トリミング＆軽量JPEG圧縮（P2P通信負荷の防止）
+          const offCanvas = document.createElement("canvas");
+          offCanvas.width = 64;
+          offCanvas.height = 64;
+          const offCtx = offCanvas.getContext("2d");
+
+          const minSide = Math.min(img.width, img.height);
+          const sx = (img.width - minSide) / 2;
+          const sy = (img.height - minSide) / 2;
+          offCtx.drawImage(img, sx, sy, minSide, minSide, 0, 0, 64, 64);
+
+          myAvatar.faceImg = offCanvas.toDataURL("image/jpeg", 0.75);
+          saveAvatarAndSync();
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function clearFaceImage() {
+      delete myAvatar.faceImg;
+      const input = document.getElementById("face-upload-input");
+      if (input) input.value = "";
+      saveAvatarAndSync();
+    }
+
 
     let zones = [
       { id: "Z01", name: "大講義室（Google Meet授業）", type: "Meet", x: 100, y: 120, w: 500, h: 420, floor: "1F" },
@@ -1249,6 +1317,8 @@
       }
     }
         // --- フェーズ4-2：2Dキャラクターアバター描画関数 ---
+        const avatarImgCache = {};
+
     function drawCharacterAvatar(x, y, name, avatar, dirX, dirY, isTeacher) {
       const av = avatar || { hair: "#1e293b", cloth: "#2563eb", acc: "none" };
       const clothColor = isTeacher ? "#dc2626" : av.cloth;
@@ -1276,29 +1346,57 @@
         ctx.fillRect(x - 2, y + 4, 4, 11);
       }
 
-      // 頭（肌色）
-      ctx.beginPath();
-      ctx.arc(x, y - 12, 14, 0, Math.PI * 2);
-      ctx.fillStyle = "#fed7aa";
-      ctx.fill();
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      // 髪の毛（上部ドーム）
-      ctx.beginPath();
-      ctx.arc(x, y - 14, 14.5, Math.PI, Math.PI * 2);
-      ctx.fillStyle = av.hair;
-      ctx.fill();
-
-      // 移動方向を向く目（左右2つ）
       const lookX = (dirX || 0) * 3.5;
       const lookY = (dirY || 0) * 2.5;
-      ctx.fillStyle = "#0f172a";
-      ctx.beginPath(); ctx.arc(x - 4.5 + lookX, y - 11 + lookY, 2.2, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(x + 4.5 + lookX, y - 11 + lookY, 2.2, 0, Math.PI * 2); ctx.fill();
 
-      // アクセサリー描画
+      // 顔アイコン画像が設定されている場合
+      if (av.faceImg) {
+        let imgObj = avatarImgCache[av.faceImg];
+        if (!imgObj) {
+          imgObj = new Image();
+          imgObj.src = av.faceImg;
+          avatarImgCache[av.faceImg] = imgObj;
+        }
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y - 13, 16, 0, Math.PI * 2);
+        ctx.closePath();
+        ctx.clip();
+        if (imgObj.complete && imgObj.naturalWidth > 0) {
+          ctx.drawImage(imgObj, x - 16, y - 29, 32, 32);
+        } else {
+          ctx.fillStyle = "#fed7aa";
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // 画像の白フチ枠
+        ctx.beginPath();
+        ctx.arc(x, y - 13, 16, 0, Math.PI * 2);
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      } else {
+        // 標準イラスト顔（肌色・髪・目）
+        ctx.beginPath();
+        ctx.arc(x, y - 12, 14, 0, Math.PI * 2);
+        ctx.fillStyle = "#fed7aa";
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(x, y - 14, 14.5, Math.PI, Math.PI * 2);
+        ctx.fillStyle = av.hair;
+        ctx.fill();
+
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath(); ctx.arc(x - 4.5 + lookX, y - 11 + lookY, 2.2, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(x + 4.5 + lookX, y - 11 + lookY, 2.2, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // アクセサリー描画（画像アイコンの上にも重ねられる）
       if (av.acc === "glasses") {
         ctx.strokeStyle = "#1e293b";
         ctx.lineWidth = 1.8;
@@ -1307,26 +1405,27 @@
         ctx.beginPath(); ctx.moveTo(x - 2 + lookX, y - 12 + lookY); ctx.lineTo(x + 2 + lookX, y - 12 + lookY); ctx.stroke();
       } else if (av.acc === "cap") {
         ctx.fillStyle = "#eab308";
-        ctx.beginPath(); ctx.arc(x, y - 20, 13, Math.PI, Math.PI * 2); ctx.fill();
-        ctx.fillRect(x - 14, y - 21, 28, 4);
+        ctx.beginPath(); ctx.arc(x, y - 22, 13, Math.PI, Math.PI * 2); ctx.fill();
+        ctx.fillRect(x - 14, y - 23, 28, 4);
       } else if (av.acc === "ribbon") {
         ctx.fillStyle = "#f43f5e";
-        ctx.beginPath(); ctx.moveTo(x, y - 26); ctx.lineTo(x - 9, y - 31); ctx.lineTo(x - 9, y - 21); ctx.fill();
-        ctx.beginPath(); ctx.moveTo(x, y - 26); ctx.lineTo(x + 9, y - 31); ctx.lineTo(x + 9, y - 21); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(x, y - 28); ctx.lineTo(x - 9, y - 33); ctx.lineTo(x - 9, y - 23); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(x, y - 28); ctx.lineTo(x + 9, y - 33); ctx.lineTo(x + 9, y - 23); ctx.fill();
       }
 
-      // 名前ラベル（白背景ピル型で見やすく表示）
+      // 名前ラベル
       ctx.font = "bold 13px sans-serif";
       const textW = ctx.measureText(name).width;
       ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
       ctx.beginPath();
-      ctx.roundRect(x - textW / 2 - 6, y - 48, textW + 12, 18, 9);
+      ctx.roundRect(x - textW / 2 - 6, y - 50, textW + 12, 18, 9);
       ctx.fill();
 
       ctx.fillStyle = isTeacher ? "#b91c1c" : "#0f172a";
       ctx.textAlign = "center";
-      ctx.fillText(name, x, y - 35);
+      ctx.fillText(name, x, y - 37);
     }
+
 
 
     let frameCount = 0;
