@@ -209,6 +209,16 @@
         <select id="teacher-course-select" class="teacher-select" onchange="renderTeacherAttendees()"></select>
         <div id="teacher-attendee-list"></div>
       </div>
+            <div class="card">
+        <h2 style="font-size: 1rem; margin-bottom: 8px;">🏫 2D空間レイアウト切替（プリセット）</h2>
+        <p style="font-size: 0.78rem; color: #6b7280; margin-bottom: 12px;">ボタンを押すとスプレッドシートの「空間設定」が書き換わり、部屋の数が変わります。</p>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <button class="btn-primary" onclick="applyPreset('standard')">パターンA：標準（大講義室×1 ＋ 談話室×1）</button>
+          <button class="btn-success" onclick="applyPreset('group')">パターンB：グループ学習（大講義室×1 ＋ 談話室A〜D×4）</button>
+          <button class="btn-primary" style="background:#0d9488;" onclick="applyPreset('event')">パターンC：フリー交流（談話室 大・中・小×3）</button>
+        </div>
+      </div>
+
     </div>
   </div>
   <nav class="bottom-nav">
@@ -248,22 +258,35 @@
       loadData();
     };
 
-    async function callGasApi(payload) {
+        async function callGasApi(payload) {
       payload.token = authToken;
-      const response = await fetch(GAS_API_URL, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(payload)
-      });
-      const res = await response.json();
-      if (res.authError) {
-        sessionStorage.removeItem("schooling_token");
-        alert(res.message);
-        window.location.href = GAS_LOGIN_URL;
-        throw new Error("Auth redirect");
+      try {
+        const response = await fetch(GAS_API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(payload)
+        });
+        const text = await response.text();
+        let res;
+        try {
+          res = JSON.parse(text);
+        } catch (parseErr) {
+          alert("GASからJSON以外の応答が返りました（URLや公開設定が「全員」になっているか確認してください）:\n" + text.substring(0, 200));
+          throw parseErr;
+        }
+        if (res.authError) {
+          sessionStorage.removeItem("schooling_token");
+          alert(res.message);
+          window.location.href = GAS_LOGIN_URL;
+          throw new Error("Auth redirect");
+        }
+        return res;
+      } catch (e) {
+        alert("通信エラー（GAS_API_URLを確認してください）: " + e.message);
+        throw e;
       }
-      return res;
     }
+
 
 
 
@@ -281,6 +304,10 @@
           document.getElementById("nav-teacher").style.display = "flex";
           initTeacherSelect();
         }
+                if (data.zones && data.zones.length > 0) {
+          zones = data.zones;
+        }
+
         renderCourses();
       } catch (err) {
         document.getElementById("loading").style.display = "none";
@@ -454,6 +481,35 @@
         parent.querySelectorAll(".att-btn").forEach(function(b) { b.disabled = false; });
       }
     }
+    async function applyPreset(type) {
+      if (!confirm("空間レイアウトを変更しますか？（スプレッドシートの「空間設定」が上書きされます）")) return;
+      let newZones = [];
+      if (type === "standard") {
+        newZones = [
+          { id: "Z01", name: "大講義室（Google Meet）", type: "Meet", x: 30, y: 30, w: 350, h: 300 },
+          { id: "Z02", name: "談話室（P2P交流）", type: "P2P", x: 420, y: 30, w: 350, h: 300 }
+        ];
+      } else if (type === "group") {
+        newZones = [
+          { id: "Z01", name: "大講義室（Meet）", type: "Meet", x: 25, y: 30, w: 320, h: 360 },
+          { id: "Z02", name: "談話室A（1班）", type: "P2P", x: 370, y: 30, w: 195, h: 170 },
+          { id: "Z03", name: "談話室B（2班）", type: "P2P", x: 580, y: 30, w: 195, h: 170 },
+          { id: "Z04", name: "談話室C（3班）", type: "P2P", x: 370, y: 220, w: 195, h: 170 },
+          { id: "Z05", name: "談話室D（4班）", type: "P2P", x: 580, y: 220, w: 195, h: 170 }
+        ];
+      } else if (type === "event") {
+        newZones = [
+          { id: "Z01", name: "メイン広場（P2P交流）", type: "P2P", x: 30, y: 30, w: 460, h: 360 },
+          { id: "Z02", name: "個別相談室1", type: "P2P", x: 510, y: 30, w: 260, h: 170 },
+          { id: "Z03", name: "個別相談室2", type: "P2P", x: 510, y: 220, w: 260, h: 170 }
+        ];
+      }
+      const res = await callGasApi({ action: "saveRoomPreset", zones: newZones });
+      alert(res.message);
+      if (res.success) {
+        zones = newZones;
+      }
+    }
 
     function switchTab(tabName, navEl) {
       document.querySelectorAll(".tab-content").forEach(function(el) { el.classList.remove("active"); });
@@ -471,10 +527,11 @@
     canvas.height = WORLD_H;
 
     const player = { x: 400, y: 480, targetX: 400, targetY: 480, radius: 18, speed: 4, color: "#2563eb" };
-    const zones = [
-      { id: "lecture", name: "大講義室（Google Meet授業）", x: 30, y: 30, w: 350, h: 300, bg: "#dbeafe", border: "#3b82f6" },
-      { id: "lounge",  name: "談話室（P2P交流・最大15人）", x: 420, y: 30, w: 350, h: 300, bg: "#dcfce7", border: "#22c55e" }
+       let zones = [
+      { id: "Z01", name: "大講義室（Google Meet授業）", type: "Meet", x: 30, y: 30, w: 350, h: 300 },
+      { id: "Z02", name: "談話室（P2P交流・最大15人）", type: "P2P", x: 420, y: 30, w: 350, h: 300 }
     ];
+    let myCurrentZoneId = "corridor";
     let danmakuList = [];
     let peer = null;
     let myPeerId = "";
@@ -515,6 +572,7 @@
         }
       });
     }
+
     function setupDataConn(conn) {
       conn.on("open", function() {
         dataConns[conn.peer] = conn;
@@ -523,7 +581,14 @@
       });
       conn.on("data", function(data) {
         if (data.type === "pos") {
-          remoteUsers[conn.peer] = { name: data.name, x: data.x, y: data.y, color: data.isTeacher ? "#dc2626" : "#059669" };
+          remoteUsers[conn.peer] = {
+            name: data.name,
+            x: data.x,
+            y: data.y,
+            zoneId: data.zoneId || "corridor",
+            color: data.isTeacher ? "#dc2626" : "#059669"
+          };
+          updateAudioVideoVisibility();
         } else if (data.type === "chat") {
           addDanmaku(data.sender + ": " + data.text, "#111827");
         }
@@ -540,13 +605,34 @@
         type: "pos",
         name: (appData.user && appData.user.name) ? appData.user.name : "ゲスト",
         isTeacher: !!(appData.user && appData.user.isTeacher),
-        x: Math.round(player.x), y: Math.round(player.y)
+        x: Math.round(player.x),
+        y: Math.round(player.y),
+        zoneId: myCurrentZoneId
       };
       if (targetConn) { if (targetConn.open) targetConn.send(payload); }
       else { Object.values(dataConns).forEach(function(c) { if (c.open) c.send(payload); }); }
     }
 
-    async function toggleMic() {
+    function updateAudioVideoVisibility() {
+      const currentZoneObj = zones.find(function(z) { return z.id === myCurrentZoneId; });
+      const inP2PRoom = currentZoneObj && currentZoneObj.type === "P2P";
+
+      Object.keys(remoteUsers).forEach(function(peerId) {
+        const tile = document.getElementById("vtile-" + peerId);
+        if (!tile) return;
+        const video = tile.querySelector("video");
+        const isSameRoom = inP2PRoom && (remoteUsers[peerId].zoneId === myCurrentZoneId);
+
+        if (isSameRoom) {
+          tile.style.display = "block";
+          if (video) video.muted = false;
+        } else {
+          tile.style.display = "none";
+          if (video) video.muted = true;
+        }
+      });
+    }
+     async function toggleMic() {
       if (!isMicOn) {
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -610,6 +696,7 @@
       call.on("stream", function(remoteStream) {
         const rName = (remoteUsers[call.peer] && remoteUsers[call.peer].name) ? remoteUsers[call.peer].name : "参加者";
         addVideoTile(call.peer, rName, remoteStream, false);
+        updateAudioVideoVisibility();
       });
       call.on("close", function() { removeVideoTile(call.peer); });
     }
@@ -663,20 +750,30 @@
       } else { player.x = player.targetX; player.y = player.targetY; }
       frameCount++;
 
-      let currentZoneId = "corridor"; let currentZoneName = "廊下・フリースペース";
+      let currentZoneObj = null;
       for (let i = 0; i < zones.length; i++) {
         const z = zones[i];
         if (player.x >= z.x && player.x <= z.x + z.w && player.y >= z.y && player.y <= z.y + z.h) {
-          currentZoneId = z.id; currentZoneName = z.name; break;
+          currentZoneObj = z; break;
         }
       }
-      document.getElementById("zone-indicator").textContent = "現在地: " + currentZoneName;
+      const newZoneId = currentZoneObj ? currentZoneObj.id : "corridor";
+      if (newZoneId !== myCurrentZoneId) {
+        myCurrentZoneId = newZoneId;
+        sendMyState();
+        updateAudioVideoVisibility();
+        if (!currentZoneObj || currentZoneObj.type !== "P2P") {
+          if (isMicOn || isCamOn || isScreenOn) stopLocalMedia();
+        }
+      }
+
+      document.getElementById("zone-indicator").textContent = "現在地: " + (currentZoneObj ? currentZoneObj.name : "廊下・フリースペース");
 
       const barLecture = document.getElementById("bar-lecture"); const barLounge = document.getElementById("bar-lounge");
-      if (currentZoneId === "lecture") {
+      if (currentZoneObj && currentZoneObj.type === "Meet") {
         barLecture.classList.add("active"); barLounge.classList.remove("active");
         document.getElementById("meet-link-btn").href = (currentCourseObj && currentCourseObj.meetUrl) ? currentCourseObj.meetUrl : "https://google.com";
-      } else if (currentZoneId === "lounge") {
+      } else if (currentZoneObj && currentZoneObj.type === "P2P") {
         barLecture.classList.remove("active"); barLounge.classList.add("active");
       } else {
         barLecture.classList.remove("active"); barLounge.classList.remove("active");
@@ -687,10 +784,12 @@
 
       ctx.fillStyle = "#f8fafc"; ctx.fillRect(0, 0, WORLD_W, WORLD_H);
       zones.forEach(function(z) {
-        ctx.fillStyle = z.bg; ctx.fillRect(z.x, z.y, z.w, z.h);
-        ctx.strokeStyle = z.border; ctx.lineWidth = 3; ctx.strokeRect(z.x, z.y, z.w, z.h);
-        ctx.fillStyle = "#1e293b"; ctx.font = "bold 16px sans-serif"; ctx.textAlign = "center";
-        ctx.fillText(z.name, z.x + z.w / 2, z.y + 30);
+        ctx.fillStyle = (z.type === "Meet") ? "#dbeafe" : "#dcfce7";
+        ctx.fillRect(z.x, z.y, z.w, z.h);
+        ctx.strokeStyle = (z.type === "Meet") ? "#3b82f6" : "#22c55e";
+        ctx.lineWidth = 3; ctx.strokeRect(z.x, z.y, z.w, z.h);
+        ctx.fillStyle = "#1e293b"; ctx.font = "bold 14px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText(z.name, z.x + z.w / 2, z.y + 26);
       });
 
       if (dist > 5) {
@@ -722,6 +821,10 @@
       requestAnimationFrame(gameLoop);
     }
     requestAnimationFrame(gameLoop);
+  </script>
+</body>
+</html>
+
   </script>
 </body>
 </html>
