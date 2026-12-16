@@ -359,6 +359,12 @@
         <span class="custom-label">髪の色</span>
         <div class="swatch-row" id="hair-swatches"></div>
       </div>
+
+            <div class="custom-group">
+        <span class="custom-label">髪の長さ</span>
+        <div class="swatch-row" id="hair-len-chips"></div>
+      </div>
+
       <div class="custom-group">
         <span class="custom-label">服の色</span>
         <div class="swatch-row" id="cloth-swatches"></div>
@@ -696,7 +702,12 @@
       acc: "none"
     };
 
-    const HAIR_COLORS = ["#1e293b", "#78350f", "#b45309", "#dc2626", "#2563eb", "#7c3aed", "#db2777"];
+        const HAIR_COLORS = ["#1e293b", "#78350f", "#b45309", "#dc2626", "#2563eb", "#7c3aed", "#db2777"];
+    const HAIR_LENGTHS = [
+      { id: "short", label: "ショート" },
+      { id: "medium", label: "ミディアム" },
+      { id: "long", label: "ロング" }
+    ];
     const CLOTH_COLORS = ["#2563eb", "#16a34a", "#dc2626", "#d97706", "#7c3aed", "#0891b2", "#475569"];
     const ACCESSORIES = [
       { id: "none", label: "なし" },
@@ -705,13 +716,12 @@
       { id: "ribbon", label: "🎀 リボン" }
     ];
 
-        function renderAvatarPreview() {
+    function renderAvatarPreview() {
       const pCanvas = document.getElementById("avatarPreviewCanvas");
       if (!pCanvas) return;
       const pCtx = pCanvas.getContext("2d");
       pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
 
-      // メインの描画先（ctx）を一時的にプレビューCanvasへ切り替えて2倍サイズで描画
       const origCtx = ctx;
       ctx = pCtx;
       pCtx.save();
@@ -733,6 +743,17 @@
         div.style.background = col;
         div.onclick = function() { myAvatar.hair = col; saveAvatarAndSync(); openAvatarModal(); };
         hairBox.appendChild(div);
+      });
+
+      const lenBox = document.getElementById("hair-len-chips");
+      lenBox.innerHTML = "";
+      const currentLen = myAvatar.hairLen || "short";
+      HAIR_LENGTHS.forEach(function(item) {
+        const btn = document.createElement("button");
+        btn.className = "acc-chip" + (currentLen === item.id ? " selected" : "");
+        btn.textContent = item.label;
+        btn.onclick = function() { myAvatar.hairLen = item.id; saveAvatarAndSync(); openAvatarModal(); };
+        lenBox.appendChild(btn);
       });
 
       const clothBox = document.getElementById("cloth-swatches");
