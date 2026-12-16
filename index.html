@@ -594,15 +594,16 @@
 
     const canvas = document.getElementById("worldCanvas");
     const ctx = canvas.getContext("2d");
-    const WORLD_W = 800;
-    const WORLD_H = 600;
-    canvas.width = WORLD_W;
-    canvas.height = WORLD_H;
+    const WORLD_W = 1400;
+    const WORLD_H = 1000;
 
-    const player = { x: 400, y: 480, targetX: 400, targetY: 480, radius: 18, speed: 4, color: "#2563eb" };
-       let zones = [
-      { id: "Z01", name: "大講義室（Google Meet授業）", type: "Meet", x: 30, y: 30, w: 350, h: 300 },
-      { id: "Z02", name: "談話室（P2P交流・最大15人）", type: "P2P", x: 420, y: 30, w: 350, h: 300 }
+    let currentFloor = "1F";
+    let camera = { x: 400, y: 400, zoom: 0.85 };
+    const player = { x: 400, y: 650, targetX: 400, targetY: 650, radius: 20, speed: 4.5, color: "#2563eb" };
+
+    let zones = [
+      { id: "Z01", name: "大講義室（Google Meet授業）", type: "Meet", x: 100, y: 120, w: 500, h: 420, floor: "1F" },
+      { id: "Z02", name: "談話室（P2P交流・最大15人）", type: "P2P", x: 660, y: 120, w: 500, h: 420, floor: "1F" }
     ];
     let myCurrentZoneId = "corridor";
     let danmakuList = [];
@@ -614,6 +615,106 @@
     let isMicOn = false;
     let isCamOn = false;
     let isScreenOn = false;
+
+    function renderFloorButtons() {
+      const container = document.getElementById("floor-controls");
+      if (!container) return;
+      const floors = [];
+      zones.forEach(function(z) {
+        const f = z.floor || "1F";
+        if (floors.indexOf(f) === -1) floors.push(f);
+      });
+      if (floors.length === 0) floors.push("1F");
+      floors.sort(function(a, b) {
+        return parseInt(a, 10) - parseInt(b, 10);
+      });
+
+      container.innerHTML = "";
+      floors.forEach(function(f) {
+        const btn = document.createElement("button");
+        btn.className = "floor-btn" + (f === currentFloor ? " active" : "");
+        btn.textContent = f;
+        btn.onclick = function() { changeFloor(f); };
+        container.appendChild(btn);
+      });
+    }
+
+    function changeFloor(newFloor) {
+      if (currentFloor === newFloor) return;
+      currentFloor = newFloor;
+      myCurrentZoneId = "corridor";
+      if (isMicOn || isCamOn || isScreenOn) stopLocalMedia();
+      renderFloorButtons();
+      sendMyState();
+      updateAudioVideoVisibility();
+      addDanmaku(currentFloor + " に移動しました", "#2563eb");
+    }
+
+    function changeZoom(delta) {
+      camera.zoom = Math.max(0.45, Math.min(2.0, camera.zoom + delta));
+    }
+
+    let activeTouches = {};
+    let initialPinchDist = null;
+    let initialZoom = 1;
+
+    canvas.addEventListener("touchstart", function(e) {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        activeTouches[t.identifier] = { x: t.clientX, y: t.clientY };
+      }
+      const keys = Object.keys(activeTouches);
+      if (keys.length === 2) {
+        const t1 = activeTouches[keys[0]];
+        const t2 = activeTouches[keys[1]];
+        initialPinchDist = Math.hypot(t2.x - t1.x, t2.y - t1.y);
+        initialZoom = camera.zoom;
+      }
+    }, { passive: true });
+
+    canvas.addEventListener("touchmove", function(e) {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (activeTouches[t.identifier]) {
+          activeTouches[t.identifier] = { x: t.clientX, y: t.clientY };
+        }
+      }
+      const keys = Object.keys(activeTouches);
+      if (keys.length === 2 && initialPinchDist) {
+        const t1 = activeTouches[keys[0]];
+        const t2 = activeTouches[keys[1]];
+        const currentDist = Math.hypot(t2.x - t1.x, t2.y - t1.y);
+        const scale = currentDist / initialPinchDist;
+        camera.zoom = Math.max(0.45, Math.min(2.0, initialZoom * scale));
+      }
+    }, { passive: true });
+
+    canvas.addEventListener("touchend", function(e) {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        delete activeTouches[e.changedTouches[i].identifier];
+      }
+      if (Object.keys(activeTouches).length < 2) {
+        initialPinchDist = null;
+      }
+    });
+
+    canvas.addEventListener("wheel", function(e) {
+      e.preventDefault();
+      changeZoom(e.deltaY < 0 ? 0.1 : -0.1);
+    }, { passive: false });
+
+    canvas.addEventListener("pointerdown", function(e) {
+      if (Object.keys(activeTouches).length >= 2) return;
+      const rect = canvas.getBoundingClientRect();
+      const screenX = e.clientX - rect.left;
+      const screenY = e.clientY - rect.top;
+      const worldX = camera.x + (screenX - rect.width / 2) / camera.zoom;
+      const worldY = camera.y + (screenY - rect.height / 2) / camera.zoom;
+      player.targetX = Math.max(player.radius, Math.min(WORLD_W - player.radius, worldX));
+      player.targetY = Math.max(player.radius, Math.min(WORLD_H - player.radius, worldY));
+    });
+
+    renderFloorButtons();
 
     function initP2P() {
       if (peer || !authToken) return;
@@ -658,6 +759,7 @@
             name: data.name,
             x: data.x,
             y: data.y,
+            floor: data.floor || "1F",
             zoneId: data.zoneId || "corridor",
             color: data.isTeacher ? "#dc2626" : "#059669"
           };
@@ -680,6 +782,7 @@
         isTeacher: !!(appData.user && appData.user.isTeacher),
         x: Math.round(player.x),
         y: Math.round(player.y),
+        floor: currentFloor,
         zoneId: myCurrentZoneId
       };
       if (targetConn) { if (targetConn.open) targetConn.send(payload); }
@@ -687,14 +790,15 @@
     }
 
     function updateAudioVideoVisibility() {
-      const currentZoneObj = zones.find(function(z) { return z.id === myCurrentZoneId; });
+      const currentZoneObj = zones.find(function(z) { return (z.floor || "1F") === currentFloor && z.id === myCurrentZoneId; });
       const inP2PRoom = currentZoneObj && currentZoneObj.type === "P2P";
 
       Object.keys(remoteUsers).forEach(function(peerId) {
         const tile = document.getElementById("vtile-" + peerId);
         if (!tile) return;
         const video = tile.querySelector("video");
-        const isSameRoom = inP2PRoom && (remoteUsers[peerId].zoneId === myCurrentZoneId);
+        const u = remoteUsers[peerId];
+        const isSameRoom = inP2PRoom && (u.floor === currentFloor) && (u.zoneId === myCurrentZoneId);
 
         if (isSameRoom) {
           tile.style.display = "block";
@@ -705,7 +809,8 @@
         }
       });
     }
-     async function toggleMic() {
+
+    async function toggleMic() {
       if (!isMicOn) {
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -793,12 +898,6 @@
 
     function removeVideoTile(id) { const tile = document.getElementById("vtile-" + id); if (tile) tile.remove(); }
 
-    canvas.addEventListener("pointerdown", function(e) {
-      const rect = canvas.getBoundingClientRect();
-      player.targetX = Math.max(player.radius, Math.min(WORLD_W - player.radius, (e.clientX - rect.left) * (WORLD_W / rect.width)));
-      player.targetY = Math.max(player.radius, Math.min(WORLD_H - player.radius, (e.clientY - rect.top) * (WORLD_H / rect.height)));
-    });
-
     function sendDanmaku(e) {
       e.preventDefault();
       const input = document.getElementById("chat-input");
@@ -811,11 +910,19 @@
     }
 
     function addDanmaku(text, color) {
-      danmakuList.push({ text: text, x: WORLD_W + 20, y: 60 + Math.random() * (WORLD_H - 140), speed: 2.5 + Math.random() * 1.2, color: color || "#111827" });
+      const h = canvas.height || 600;
+      const w = canvas.width || 800;
+      danmakuList.push({ text: text, x: w + 20, y: 60 + Math.random() * (h - 140), speed: 2.5 + Math.random() * 1.2, color: color || "#111827" });
     }
 
     let frameCount = 0;
     function gameLoop() {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0 && (canvas.width !== Math.round(rect.width) || canvas.height !== Math.round(rect.height))) {
+        canvas.width = Math.round(rect.width);
+        canvas.height = Math.round(rect.height);
+      }
+
       const dx = player.targetX - player.x; const dy = player.targetY - player.y; const dist = Math.hypot(dx, dy);
       if (dist > player.speed) {
         player.x += (dx / dist) * player.speed; player.y += (dy / dist) * player.speed;
@@ -823,9 +930,13 @@
       } else { player.x = player.targetX; player.y = player.targetY; }
       frameCount++;
 
+      camera.x += (player.x - camera.x) * 0.12;
+      camera.y += (player.y - camera.y) * 0.12;
+
+      const floorZones = zones.filter(function(z) { return (z.floor || "1F") === currentFloor; });
       let currentZoneObj = null;
-      for (let i = 0; i < zones.length; i++) {
-        const z = zones[i];
+      for (let i = 0; i < floorZones.length; i++) {
+        const z = floorZones[i];
         if (player.x >= z.x && player.x <= z.x + z.w && player.y >= z.y && player.y <= z.y + z.h) {
           currentZoneObj = z; break;
         }
@@ -840,7 +951,7 @@
         }
       }
 
-      document.getElementById("zone-indicator").textContent = "現在地: " + (currentZoneObj ? currentZoneObj.name : "廊下・フリースペース");
+      document.getElementById("zone-indicator").textContent = currentFloor + " : " + (currentZoneObj ? currentZoneObj.name : "廊下・フリースペース");
 
       const barLecture = document.getElementById("bar-lecture"); const barLounge = document.getElementById("bar-lounge");
       if (currentZoneObj && currentZoneObj.type === "Meet") {
@@ -852,30 +963,49 @@
         barLecture.classList.remove("active"); barLounge.classList.remove("active");
       }
 
-      for (let i = 0; i < danmakuList.length; i++) danmakuList[i].x -= danmakuList[i].speed;
-      danmakuList = danmakuList.filter(function(d) { return d.x > -700; });
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      ctx.fillStyle = "#f8fafc"; ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-      zones.forEach(function(z) {
+      ctx.save();
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.scale(camera.zoom, camera.zoom);
+      ctx.translate(-camera.x, -camera.y);
+
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.lineWidth = 1;
+      for (let gx = 0; gx <= WORLD_W; gx += 100) {
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, WORLD_H); ctx.stroke();
+      }
+      for (let gy = 0; gy <= WORLD_H; gy += 100) {
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(WORLD_W, gy); ctx.stroke();
+      }
+      ctx.strokeStyle = "#94a3b8";
+      ctx.lineWidth = 4;
+      ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
+
+      floorZones.forEach(function(z) {
         ctx.fillStyle = (z.type === "Meet") ? "#dbeafe" : "#dcfce7";
         ctx.fillRect(z.x, z.y, z.w, z.h);
         ctx.strokeStyle = (z.type === "Meet") ? "#3b82f6" : "#22c55e";
-        ctx.lineWidth = 3; ctx.strokeRect(z.x, z.y, z.w, z.h);
-        ctx.fillStyle = "#1e293b"; ctx.font = "bold 14px sans-serif"; ctx.textAlign = "center";
-        ctx.fillText(z.name, z.x + z.w / 2, z.y + 26);
+        ctx.lineWidth = 4; ctx.strokeRect(z.x, z.y, z.w, z.h);
+        ctx.fillStyle = "#1e293b"; ctx.font = "bold 18px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText(z.name, z.x + z.w / 2, z.y + 32);
       });
 
       if (dist > 5) {
-        ctx.beginPath(); ctx.arc(player.targetX, player.targetY, 8, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(37, 99, 235, 0.3)"; ctx.fill();
+        ctx.beginPath(); ctx.arc(player.targetX, player.targetY, 10, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(37, 99, 235, 0.35)"; ctx.fill();
       }
 
       Object.values(remoteUsers).forEach(function(u) {
-        ctx.beginPath(); ctx.arc(u.x, u.y, 18, 0, Math.PI * 2);
+        if ((u.floor || "1F") !== currentFloor) return;
+        ctx.beginPath(); ctx.arc(u.x, u.y, 20, 0, Math.PI * 2);
         ctx.fillStyle = u.color || "#059669"; ctx.fill();
         ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 3; ctx.stroke();
-        ctx.fillStyle = "#0f172a"; ctx.font = "bold 14px sans-serif"; ctx.textAlign = "center";
-        ctx.fillText(u.name, u.x, u.y - 26);
+        ctx.fillStyle = "#0f172a"; ctx.font = "bold 15px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText(u.name, u.x, u.y - 28);
       });
 
       ctx.beginPath(); ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
@@ -883,10 +1013,15 @@
       ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 3; ctx.stroke();
 
       const pName = (appData.user && appData.user.name) ? appData.user.name : "ゲスト";
-      ctx.fillStyle = "#0f172a"; ctx.font = "bold 14px sans-serif"; ctx.textAlign = "center";
-      ctx.fillText(pName, player.x, player.y - player.radius - 8);
+      ctx.fillStyle = "#0f172a"; ctx.font = "bold 15px sans-serif"; ctx.textAlign = "center";
+      ctx.fillText(pName, player.x, player.y - player.radius - 10);
 
-      ctx.font = "bold 22px sans-serif"; ctx.textAlign = "left";
+      ctx.restore();
+
+      for (let i = 0; i < danmakuList.length; i++) danmakuList[i].x -= danmakuList[i].speed;
+      danmakuList = danmakuList.filter(function(d) { return d.x > -700; });
+
+      ctx.font = "bold 20px sans-serif"; ctx.textAlign = "left";
       danmakuList.forEach(function(d) {
         ctx.strokeStyle = "rgba(255, 255, 255, 0.9)"; ctx.lineWidth = 4; ctx.strokeText(d.text, d.x, d.y);
         ctx.fillStyle = d.color; ctx.fillText(d.text, d.x, d.y);
@@ -894,10 +1029,6 @@
       requestAnimationFrame(gameLoop);
     }
     requestAnimationFrame(gameLoop);
-  </script>
-</body>
-</html>
-
   </script>
 </body>
 </html>
