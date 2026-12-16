@@ -257,6 +257,33 @@
     }
     .acc-chip.selected { background: var(--primary); color: white; border-color: var(--primary); }
 
+    /* フェーズ4-3：ワンタップ弾幕リアクションバー */
+    .reaction-bar {
+      display: flex;
+      gap: 6px;
+      padding: 6px 8px;
+      background: #f8fafc;
+      border-top: 1px solid #e2e8f0;
+      overflow-x: auto;
+      flex-shrink: 0;
+    }
+    .reaction-btn {
+      flex: 1;
+      padding: 6px 8px;
+      border-radius: 999px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      font-size: 0.78rem;
+      font-weight: bold;
+      color: #334155;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .reaction-btn:active {
+      transform: scale(0.95);
+      background: #e2e8f0;
+    }
+
   </style>
 </head>
 <body>
@@ -302,6 +329,14 @@
           </div>
           <canvas id="worldCanvas"></canvas>
           <div id="video-dock" class="video-dock"></div>
+        </div>
+
+                <div class="reaction-bar">
+          <button type="button" class="reaction-btn" onclick="sendReaction('👏 拍手！', '#d97706', 28)">👏 拍手</button>
+          <button type="button" class="reaction-btn" onclick="sendReaction('❓ 質問あり', '#dc2626', 28)">❓ 質問</button>
+          <button type="button" class="reaction-btn" onclick="sendReaction('💡 なるほど！', '#2563eb', 26)">💡 なるほど</button>
+          <button type="button" class="reaction-btn" onclick="sendReaction('👍 いいね！', '#16a34a', 26)">👍 いいね</button>
+          <button type="button" class="reaction-btn" onclick="sendReaction('🙋 挙手！', '#7c3aed', 28)">🙋 挙手</button>
         </div>
 
         <form class="chat-bar" onsubmit="sendDanmaku(event)">
@@ -1026,7 +1061,8 @@
           };
           updateAudioVideoVisibility();
         } else if (data.type === "chat") {
-          addDanmaku(data.sender + ": " + data.text, "#111827");
+        const msg = data.fullText || (data.sender + ": " + data.text);
+        addDanmaku(msg, data.color || "#111827", data.size || 20);
         }
       });
       conn.on("close", function() {
@@ -1163,22 +1199,42 @@
 
     function removeVideoTile(id) { const tile = document.getElementById("vtile-" + id); if (tile) tile.remove(); }
 
-    function sendDanmaku(e) {
+        function sendDanmaku(e) {
       e.preventDefault();
       const input = document.getElementById("chat-input");
       const text = input.value.trim();
       if (!text) return;
       const sender = (appData.user && appData.user.name) ? appData.user.name : "ゲスト";
-      addDanmaku(sender + ": " + text, "#111827");
-      Object.values(dataConns).forEach(function(c) { if (c.open) c.send({ type: "chat", sender: sender, text: text }); });
+      const fullText = sender + ": " + text;
+      addDanmaku(fullText, "#111827", 20);
+      Object.values(dataConns).forEach(function(c) {
+        if (c.open) c.send({ type: "chat", fullText: fullText, color: "#111827", size: 20 });
+      });
       input.value = "";
     }
 
-    function addDanmaku(text, color) {
+    function sendReaction(label, color, size) {
+      const sender = (appData.user && appData.user.name) ? appData.user.name : "ゲスト";
+      const fullText = label + "（" + sender + "）";
+      addDanmaku(fullText, color, size);
+      Object.values(dataConns).forEach(function(c) {
+        if (c.open) c.send({ type: "chat", fullText: fullText, color: color, size: size });
+      });
+    }
+
+    function addDanmaku(text, color, size) {
       const h = canvas.height || 600;
       const w = canvas.width || 800;
-      danmakuList.push({ text: text, x: w + 20, y: 60 + Math.random() * (h - 140), speed: 2.5 + Math.random() * 1.2, color: color || "#111827" });
+      danmakuList.push({
+        text: text,
+        x: w + 20,
+        y: 60 + Math.random() * (h - 160),
+        speed: 2.5 + Math.random() * 1.2,
+        color: color || "#111827",
+        size: size || 20
+      });
     }
+
 
         // --- フェーズ4-1：校舎・家具のグラフィック描画関数 ---
     function drawSchoolBackground() {
@@ -1549,11 +1605,15 @@
       for (let i = 0; i < danmakuList.length; i++) danmakuList[i].x -= danmakuList[i].speed;
       danmakuList = danmakuList.filter(function(d) { return d.x > -700; });
 
-      ctx.font = "bold 20px sans-serif"; ctx.textAlign = "left";
-      danmakuList.forEach(function(d) {
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.9)"; ctx.lineWidth = 4; ctx.strokeText(d.text, d.x, d.y);
-        ctx.fillStyle = d.color; ctx.fillText(d.text, d.x, d.y);
-      });
+      ctx.textAlign = "left";
+    danmakuList.forEach(function(d) {
+      ctx.font = "bold " + (d.size || 20) + "px sans-serif";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+      ctx.lineWidth = 4;
+      ctx.strokeText(d.text, d.x, d.y);
+      ctx.fillStyle = d.color;
+      ctx.fillText(d.text, d.x, d.y);
+    });
       requestAnimationFrame(gameLoop);
     }
     requestAnimationFrame(gameLoop);
