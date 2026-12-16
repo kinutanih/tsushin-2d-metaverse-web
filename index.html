@@ -1160,7 +1160,7 @@
       } else if (currentZoneObj && currentZoneObj.type === "P2P") {
 
 
-      ctx.fillStyle = "#cbd5e1";
+           ctx.fillStyle = "#cbd5e1";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
       ctx.save();
@@ -1168,14 +1168,14 @@
       ctx.scale(camera.zoom, camera.zoom);
       ctx.translate(-camera.x, -camera.y);
 
-          drawSchoolBackground();
-    floorZones.forEach(function(z) { drawRoomFurniture(z); });
-
+      drawSchoolBackground();
+      floorZones.forEach(function(z) { drawRoomFurniture(z); });
 
       if (dist > 5) {
         ctx.beginPath(); ctx.arc(player.targetX, player.targetY, 10, 0, Math.PI * 2);
         ctx.fillStyle = "rgba(37, 99, 235, 0.35)"; ctx.fill();
       }
+
 
       Object.values(remoteUsers).forEach(function(u) {
         if ((u.floor || "1F") !== currentFloor) return;
