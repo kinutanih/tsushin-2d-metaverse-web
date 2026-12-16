@@ -217,8 +217,11 @@
     <div class="nav-item" id="nav-teacher" style="display: none;" onclick="switchTab('teacher', this)">👩‍🏫 出欠管理</div>
   </nav>
   <script>
-    // ★ここにGASのウェブアプリURL（.../exec）を入れてください
-    const GAS_API_URL = "あなたのGASウェブアプリURL";
+    
+    // ★1. 「全員」公開の方のGASウェブアプリURL（API通信用）
+    const GAS_API_URL = "https://script.google.com/macros/s/AKfycbxjLytwA5OVlCSM1Bz9CXF3342mwS10iKDMHD1h1HJ24pycgo5AZmZvpSczFty-UUWTPg/exec";
+    // ★2. 「組織内限定」の方のGASウェブアプリURL（ログイン入口用）
+    const GAS_LOGIN_URL = "https://script.google.com/a/macros/ns1960.info/s/AKfycbzKCNKGHONvNzSe2KM7dMAP85Zi7V8b_qE4ofeb8MeWTCMxbWa1brnluwPaO3r31CNftQ/exec";
 
     let authToken = "";
     let appData = { user: {}, courses: [] };
@@ -239,7 +242,7 @@
       if (!authToken) {
         document.getElementById("loading").innerHTML =
           '<p style="margin-bottom:16px;">学校のGoogleアカウントでログインしてください。</p>' +
-          '<a href="' + https://kinutanih.github.io/tsushin-2d-metaverse-web/ + '" style="display:inline-block;background:#2563eb;color:white;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold;">Googleアカウントでログイン</a>';
+          '<a href="' + GAS_LOGIN_URL + '" style="display:inline-block;background:#2563eb;color:white;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold;">Googleアカウントでログイン</a>';
         return;
       }
       loadData();
@@ -256,11 +259,13 @@
       if (res.authError) {
         sessionStorage.removeItem("schooling_token");
         alert(res.message);
-        window.location.href = GAS_API_URL;
+        window.location.href = GAS_LOGIN_URL;
         throw new Error("Auth redirect");
       }
       return res;
     }
+
+
 
     async function loadData() {
       document.getElementById("loading").style.display = "block";
