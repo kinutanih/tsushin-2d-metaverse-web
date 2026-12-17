@@ -492,14 +492,13 @@
           document.getElementById("nav-teacher").style.display = "flex";
           initTeacherSelect();
         }
-                if (data.zones && data.zones.length > 0) {
-                  if (data.avatar) {
+        if (data.zones && data.zones.length > 0) {
+          zones = data.zones;
+          renderFloorButtons();
+        }
+        if (data.avatar) {
           myAvatar = data.avatar;
           localStorage.setItem("schooling_avatar", JSON.stringify(myAvatar));
-        }
-
-                  zones = data.zones;
-          renderFloorButtons();
         }
 
         renderCourses();
