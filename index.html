@@ -498,7 +498,7 @@
         }
         if (data.avatar) {
           myAvatar = data.avatar;
-          localStorage.setItem("schooling_avatar", JSON.stringify(myAvatar));
+          renderAvatarPreview();
         }
 
         renderCourses();
@@ -823,12 +823,15 @@
       document.getElementById("avatar-modal").classList.remove("active");
     }
 
-        function saveAvatarAndSync() {
+    async function saveAvatarAndSync() {
       localStorage.setItem("schooling_avatar", JSON.stringify(myAvatar));
       renderAvatarPreview();
       sendMyState();
       if (authToken) {
-        callGasApi({ action: "saveAvatar", avatar: myAvatar });
+        const res = await callGasApi({ action: "saveAvatar", avatar: myAvatar });
+        if (!res.success) {
+          alert("アバター保存エラー: " + res.message);
+        }
       }
     }
 
