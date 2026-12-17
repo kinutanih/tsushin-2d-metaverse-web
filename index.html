@@ -379,6 +379,11 @@
       </div>
 
       <div class="custom-group">
+        <span class="custom-label">ハンドルネーム（2D教室・弾幕での表示名）</span>
+        <input type="text" id="nickname-input" placeholder="空欄の場合は本名が表示されます" maxlength="15" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.9rem;">
+      </div>
+
+      <div class="custom-group">
         <span class="custom-label">顔アイコン画像（任意・丸く切り抜かれます）</span>
         <div style="display:flex; gap:6px; align-items:center;">
           <label class="acc-chip" style="flex:1; text-align:center; background:#e0f2fe; border-color:#38bdf8; color:#0369a1;">
@@ -754,6 +759,13 @@
       { id: "cap", label: "🧢 帽子" },
       { id: "ribbon", label: "🎀 リボン" }
     ];
+    
+    function getDisplayName() {
+      if (myAvatar && myAvatar.nickname && myAvatar.nickname.trim() !== "") {
+        return myAvatar.nickname.trim();
+      }
+      return (appData.user && appData.user.name) ? appData.user.name : "ゲスト";
+    }
 
     function renderAvatarPreview() {
       const pCanvas = document.getElementById("avatarPreviewCanvas");
@@ -766,14 +778,16 @@
       pCtx.save();
       pCtx.translate(60, 75);
       pCtx.scale(1.8, 1.8);
-      const pName = (appData.user && appData.user.name) ? appData.user.name : "プレビュー";
       const amITeacher = !!(appData.user && appData.user.isTeacher);
-      drawCharacterAvatar(0, 0, pName, myAvatar, 0, 1, amITeacher);
+      drawCharacterAvatar(0, 0, getDisplayName(), myAvatar, 0, 1, amITeacher);
       pCtx.restore();
       ctx = origCtx;
     }
 
-    function openAvatarModal() {
+function openAvatarModal() {
+      const nickInput = document.getElementById("nickname-input");
+      if (nickInput) nickInput.value = myAvatar.nickname || "";
+
       const hairBox = document.getElementById("hair-swatches");
       hairBox.innerHTML = "";
       HAIR_COLORS.forEach(function(col) {
@@ -820,6 +834,11 @@
     }
 
     function closeAvatarModal() {
+      const nickInput = document.getElementById("nickname-input");
+      if (nickInput) {
+        myAvatar.nickname = nickInput.value.trim();
+        saveAvatarAndSync();
+      }
       document.getElementById("avatar-modal").classList.remove("active");
     }
 
@@ -1041,7 +1060,7 @@
     async function syncRoomWithGAS() {
       if (!myPeerId || !authToken) return;
       const myName = (appData.user && appData.user.name) ? appData.user.name : "ゲスト";
-      const res = await callGasApi({ action: "syncPeerRoom", peerId: myPeerId, userName: myName });
+      const res = await callGasApi({ action: "syncPeerRoom", peerId: myPeerId, userName: getDisplayName() });
       if (!res.success) { addDanmaku("通知: " + res.message, "#dc2626"); return; }
       res.peers.forEach(function(p) {
         if (!dataConns[p.peerId]) {
@@ -1060,7 +1079,7 @@
       conn.on("data", function(data) {
         if (data.type === "pos") {
           remoteUsers[conn.peer] = {
-            name: data.name,
+            name: getDisplayName(),
             x: data.x,
             y: data.y,
             dirX: data.dirX || 0,
@@ -1219,7 +1238,7 @@
       const input = document.getElementById("chat-input");
       const text = input.value.trim();
       if (!text) return;
-      const sender = (appData.user && appData.user.name) ? appData.user.name : "ゲスト";
+      const sender = getDisplayName();
       const fullText = sender + ": " + text;
       addDanmaku(fullText, "#111827", 20);
       Object.values(dataConns).forEach(function(c) {
@@ -1229,7 +1248,7 @@
     }
 
     function sendReaction(label, color, size) {
-      const sender = (appData.user && appData.user.name) ? appData.user.name : "ゲスト";
+      const sender = getDisplayName();
       const fullText = label + "（" + sender + "）";
       addDanmaku(fullText, color, size);
       Object.values(dataConns).forEach(function(c) {
@@ -1607,10 +1626,12 @@
 
             Object.values(remoteUsers).forEach(function(u) {
         if ((u.floor || "1F") !== currentFloor) return;
-        drawCharacterAvatar(u.x, u.y, u.name, u.avatar, u.dirX, u.dirY, u.isTeacher);
+        drawCharacterAvatar(player.x, player.y, getDisplayName(), myAvatar, player.dirX, player.dirY, amITeacher);
+
       });
 
-      const pName = (appData.user && appData.user.name) ? appData.user.name : "ゲスト";
+      addDanmaku(getDisplayName() + " さんが入室しました！", "#16a34a", 20);
+
       const amITeacher = !!(appData.user && appData.user.isTeacher);
       drawCharacterAvatar(player.x, player.y, pName, myAvatar, player.dirX, player.dirY, amITeacher);
 
