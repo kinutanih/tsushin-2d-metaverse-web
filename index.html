@@ -1624,19 +1624,16 @@ function openAvatarModal() {
       }
 
 
-            Object.values(remoteUsers).forEach(function(u) {
+      Object.values(remoteUsers).forEach(function(u) {
         if ((u.floor || "1F") !== currentFloor) return;
-        drawCharacterAvatar(player.x, player.y, getDisplayName(), myAvatar, player.dirX, player.dirY, amITeacher);
-
+        drawCharacterAvatar(u.x, u.y, u.name, u.avatar, u.dirX, u.dirY, u.isTeacher);
       });
 
-      addDanmaku(getDisplayName() + " さんが入室しました！", "#16a34a", 20);
-
       const amITeacher = !!(appData.user && appData.user.isTeacher);
-      drawCharacterAvatar(player.x, player.y, pName, myAvatar, player.dirX, player.dirY, amITeacher);
-
+      drawCharacterAvatar(player.x, player.y, getDisplayName(), myAvatar, player.dirX, player.dirY, amITeacher);
 
       ctx.restore();
+
 
       for (let i = 0; i < danmakuList.length; i++) danmakuList[i].x -= danmakuList[i].speed;
       danmakuList = danmakuList.filter(function(d) { return d.x > -700; });
