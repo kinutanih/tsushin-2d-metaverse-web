@@ -289,7 +289,10 @@
 <body>
   <header>
     <h1>オンラインスクーリング</h1>
-    <div id="user-badge">読込中...</div>
+    <div style="display:flex; align-items:center; gap:8px;">
+      <div id="user-badge">読込中...</div>
+      <button onclick="handleLogout()" style="flex:none; padding:4px 10px; font-size:0.75rem; border-radius:999px; background:#dc2626; color:white; border:1px solid rgba(255,255,255,0.4);">🚪 下校</button>
+    </div>
   </header>
   <div class="container">
     <div id="tab-schedule" class="tab-content active">
@@ -430,6 +433,32 @@
     let appData = { user: {}, courses: [] };
     let currentFilter = "all";
     let currentCourseObj = null;
+    async function handleLogout() {
+      if (!confirm("下校（ログアウト）しますか？\n※共有端末の場合は必ず下校ボタンを押してください。")) return;
+
+      // 1. マイク・カメラを停止
+      if (typeof stopLocalMedia === "function") {
+        stopLocalMedia();
+      }
+
+      // 2. サーバー側の認証トークンと在室データを削除
+      if (authToken) {
+        try {
+          await callGasApi({ action: "logout", peerId: myPeerId || "" });
+        } catch (e) {}
+      }
+
+      // 3. P2P接続を切断
+      if (peer) {
+        try { peer.destroy(); } catch (e) {}
+      }
+
+      // 4. ブラウザの認証情報を消去してログイン画面へ戻す
+      sessionStorage.removeItem("schooling_token");
+      authToken = "";
+      alert("下校しました。お疲れ様でした！");
+      window.location.href = window.location.pathname;
+    }
 
     window.onload = function() {
       const params = new URLSearchParams(window.location.search);
