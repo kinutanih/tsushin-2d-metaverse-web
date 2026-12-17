@@ -493,7 +493,12 @@
           initTeacherSelect();
         }
                 if (data.zones && data.zones.length > 0) {
-          zones = data.zones;
+                  if (data.avatar) {
+          myAvatar = data.avatar;
+          localStorage.setItem("schooling_avatar", JSON.stringify(myAvatar));
+        }
+
+                  zones = data.zones;
           renderFloorButtons();
         }
 
@@ -819,11 +824,15 @@
       document.getElementById("avatar-modal").classList.remove("active");
     }
 
-    function saveAvatarAndSync() {
+        function saveAvatarAndSync() {
       localStorage.setItem("schooling_avatar", JSON.stringify(myAvatar));
       renderAvatarPreview();
       sendMyState();
+      if (authToken) {
+        callGasApi({ action: "saveAvatar", avatar: myAvatar });
+      }
     }
+
 
         function handleFaceImageUpload(e) {
       const file = e.target.files[0];
