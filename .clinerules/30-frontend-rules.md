@@ -25,7 +25,8 @@
 - `peer.on('disconnected')` → `peer.reconnect()`（シグナリング切断の回復）
 - 座標送信は `sendMyState()`（`type:'pos'`）。送信内容: `name=getDisplayName()`, `isTeacher`, `x, y, dirX, dirY, floor, zoneId, avatar`。移動中は4フレーム毎、**静止中も120フレーム（約2秒）毎に再送**
 - 受信側の表示名は **送信者の `avatar.nickname` 優先**、無ければ `data.name`（`setupDataConn` の `pos` 処理）
-- メディアは `callPeerMedia(peerId, stream)`（送出コールは `outgoingMediaCalls` に保持）＋ `handleMediaCall(call)`（受信コールは `incomingMediaCalls`）。`stopLocalMedia()` は送出コールを閉じ、`{type:'media-off'}` をブロードキャストして相手側タイルも消す。`getDisplayMedia()` 不可端末向けに「手元カメラ」（`facingMode:'environment'`）を用意
+- メディアは `callPeerMedia(peerId, stream)`（送出コールは `outgoingMediaCalls` に保持）＋ `handleMediaCall(call)`（受信コールは `incomingMediaCalls`）。`stopLocalMedia()` は送出コールを閉じ、`{type:'media-off'}` をブロードキャストして相手側タイルも消す。`getDisplayMedia()` 不可端末向けに「📷 カメラ」を用意
+- カメラは `toggleCamera()` → `startCamera(deviceId)`、切替は `switchCamera()`（`camDevices`/`camDeviceIndex`/`cameraFacing` を保持）。映像は `getUserMedia({video, audio:false})`、マイクは `getUserMedia({audio:true, video:false})` の**別リクエスト**にして、マイクが無いPCでも映像だけ配信できるようにする。`facingMode` の exact 指定が失敗したら制約なし（端末の既定カメラ）へフォールバックする（PC の Web カメラ未認識対策）。自タイルのラベルは `updateSelfTileLabel()`（インカメラ／アウトカメラ／画面共有）
 - `peer.on('error')` は `peer-unavailable` を無視（相手退室時にも発火するため）。それ以外は弾幕で通知
 - デバッグ: `?debug=1` のときだけ右上に `myPeerId` / `dataConns` / `remoteUsers` / 最終同期結果を表示（`ensureDebugOverlay` / `updateDebugOverlay`）
 
