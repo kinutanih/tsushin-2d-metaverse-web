@@ -150,6 +150,33 @@
       font-size: 0.68rem; color: white; background: rgba(0,0,0,0.65);
       padding: 2px 6px; text-align: center;
     }
+    .tile-expand {
+      position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; padding: 0;
+      border: none; border-radius: 6px; background: rgba(15,23,42,0.72); color: #ffffff;
+      font-size: 0.72rem; line-height: 22px; text-align: center; cursor: pointer; z-index: 2;
+    }
+    /* 共有画面の拡大表示（アプリ内オーバーレイ）。弾幕は #zoom-danmaku に重ねて描く */
+    .video-zoom {
+      position: absolute; inset: 0; z-index: 30; background: #000000;
+      display: none;
+    }
+    .video-zoom.active { display: block; }
+    .video-zoom video {
+      display: block; width: 100%; height: 100%; object-fit: contain; background: #000000;
+    }
+    .video-zoom canvas {
+      position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+    }
+    .video-zoom .zoom-label {
+      position: absolute; left: 8px; bottom: 8px; max-width: 70%;
+      font-size: 0.78rem; color: #ffffff; background: rgba(0,0,0,0.6);
+      padding: 3px 8px; border-radius: 6px;
+    }
+    .video-zoom .zoom-close {
+      position: absolute; top: 8px; right: 8px; padding: 6px 12px;
+      border: 1px solid rgba(255,255,255,0.5); border-radius: 999px;
+      background: rgba(15,23,42,0.75); color: #ffffff; font-size: 0.8rem; cursor: pointer;
+    }
     .chat-bar {
       display: flex; gap: 6px; padding: 8px; background: #ffffff; border-top: 1px solid #cbd5e1;
     }
@@ -333,6 +360,12 @@
           </div>
           <canvas id="worldCanvas"></canvas>
           <div id="video-dock" class="video-dock"></div>
+          <div id="video-zoom" class="video-zoom">
+            <video id="video-zoom-player" autoplay playsinline></video>
+            <canvas id="zoom-danmaku"></canvas>
+            <div id="video-zoom-label" class="zoom-label"></div>
+            <button type="button" class="zoom-close" onclick="closeVideoZoom()">✕ 閉じる</button>
+          </div>
         </div>
 
                 <div class="reaction-bar">
@@ -976,6 +1009,7 @@ function openAvatarModal() {
     let camDevices = [];           // enumerateDevices() で取得した videoinput の一覧
     let camDeviceIndex = 0;        // camDevices のうち現在使っているものの添字
     let cameraFacing = "user";     // "user"（インカメラ） / "environment"（アウト・手元カメラ）
+    let zoomTileId = null;         // 拡大表示中の映像タイルID（null なら通常表示）
 
     function renderFloorButtons() {
       const container = document.getElementById("floor-controls");
@@ -1284,6 +1318,7 @@ function openAvatarModal() {
         } else {
           tile.style.display = "none";
           if (video) video.muted = true;
+          if (zoomTileId === peerId) closeVideoZoom();
         }
       });
     }
@@ -1420,6 +1455,7 @@ function openAvatarModal() {
       if (!tile) return;
       const cap = tile.querySelector(".video-label");
       if (cap) cap.textContent = "自分（配信中・" + (isCamOn ? getCameraKindLabel() : "画面共有") + "）";
+      if (zoomTileId === "self") syncVideoZoom();
     }
 
     async function toggleScreen() {
@@ -1440,9 +1476,12 @@ function openAvatarModal() {
     }
 
     function applyLocalStream(stream) {
+      // 自分の映像を拡大中にカメラ切替／画面共有へ切り替えても、拡大表示を維持する
+      const wasZoomingSelf = (zoomTileId === "self");
       stopLocalMedia(true);
       localStream = stream;
       if (stream.getVideoTracks().length > 0) addVideoTile("self", "自分（配信中）", stream, true);
+      if (wasZoomingSelf && !zoomTileId && stream.getVideoTracks().length > 0) openVideoZoom("self");
       Object.keys(dataConns).forEach(function(pId) { callPeerMedia(pId, localStream); });
     }
 
@@ -1500,18 +1539,98 @@ function openAvatarModal() {
         tile = document.createElement("div"); tile.id = "vtile-" + id; tile.className = "video-tile";
         const video = document.createElement("video"); video.autoplay = true; video.playsInline = true;
         if (isMuted) video.muted = true;
+        const expand = document.createElement("button");
+        expand.type = "button"; expand.className = "tile-expand"; expand.textContent = "⛶"; expand.title = "拡大表示";
+        expand.onclick = function(e) { e.stopPropagation(); openVideoZoom(id); };
         const cap = document.createElement("div"); cap.className = "video-label"; cap.textContent = label;
-        tile.appendChild(video); tile.appendChild(cap);
+        tile.appendChild(video); tile.appendChild(expand); tile.appendChild(cap);
         document.getElementById("video-dock").appendChild(tile);
       }
-      tile.querySelector("video").srcObject = stream;
+      const tileVideo = tile.querySelector("video");
+      tileVideo.srcObject = stream;
+      if (isMuted) tileVideo.muted = true;
+      const expandBtn = tile.querySelector(".tile-expand");
+      if (expandBtn) expandBtn.style.display = (stream.getVideoTracks().length > 0) ? "" : "none";
       if (stream.getVideoTracks().length === 0) {
-        tile.querySelector("video").style.height = "24px";
+        tileVideo.style.height = "24px";
         tile.querySelector(".video-label").textContent = "🎤 " + label;
       }
+      if (zoomTileId === id) syncVideoZoom();
     }
 
-    function removeVideoTile(id) { const tile = document.getElementById("vtile-" + id); if (tile) tile.remove(); }
+    function removeVideoTile(id) {
+      if (zoomTileId === id) closeVideoZoom();
+      const tile = document.getElementById("vtile-" + id); if (tile) tile.remove();
+    }
+
+    // ===== 映像タイルの拡大表示（アプリ内オーバーレイ。ブラウザ全画面は使わない） =====
+    function openVideoZoom(id) {
+      const tile = document.getElementById("vtile-" + id);
+      const overlay = document.getElementById("video-zoom");
+      if (!tile || !overlay) return;
+      zoomTileId = id;
+      overlay.classList.add("active");
+      syncVideoZoom();
+      resizeZoomDanmaku();
+    }
+
+    function syncVideoZoom() {
+      if (!zoomTileId) return;
+      const tile = document.getElementById("vtile-" + zoomTileId);
+      const player = document.getElementById("video-zoom-player");
+      if (!tile || !player) { closeVideoZoom(); return; }
+      const src = tile.querySelector("video");
+      const stream = src ? src.srcObject : null;
+      if (!stream) { closeVideoZoom(); return; }
+      if (player.srcObject !== stream) player.srcObject = stream;
+      player.muted = !!(src && src.muted);
+      const cap = tile.querySelector(".video-label");
+      const zoomLabel = document.getElementById("video-zoom-label");
+      if (zoomLabel) zoomLabel.textContent = cap ? cap.textContent : "";
+      resizeZoomDanmaku();
+    }
+
+    function closeVideoZoom() {
+      const overlay = document.getElementById("video-zoom");
+      const player = document.getElementById("video-zoom-player");
+      if (player) { try { player.pause(); } catch (e) {} player.srcObject = null; }
+      if (overlay) overlay.classList.remove("active");
+      const zc = document.getElementById("zoom-danmaku");
+      if (zc && zc.getContext) { try { zc.getContext("2d").clearRect(0, 0, zc.width, zc.height); } catch (e) {} }
+      zoomTileId = null;
+    }
+
+    function resizeZoomDanmaku() {
+      const zc = document.getElementById("zoom-danmaku");
+      if (!zc) return;
+      const w = zc.clientWidth || 0;
+      const h = zc.clientHeight || 0;
+      if (w <= 0 || h <= 0) return;
+      if (zc.width !== w || zc.height !== h) { zc.width = w; zc.height = h; }
+    }
+
+    // 弾幕を指定キャンバスに描く（メインは clearFirst=false、拡大オーバーレイは透過なので true）
+    function drawDanmakuLayer(targetCtx, w, h, clearFirst) {
+      if (!targetCtx || !w || !h) return;
+      if (clearFirst) targetCtx.clearRect(0, 0, w, h);
+      const baseW = canvas.width || 800;
+      const baseH = canvas.height || 600;
+      const scale = Math.max(0.6, Math.min(2, w / baseW));
+      targetCtx.textAlign = "left";
+      danmakuList.forEach(function(d) {
+        const y = (h === baseH) ? d.y : d.y * (h / baseH);
+        targetCtx.font = "bold " + Math.round((d.size || 20) * scale) + "px sans-serif";
+        targetCtx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+        targetCtx.lineWidth = 4 * scale;
+        targetCtx.strokeText(d.text, d.x, y);
+        targetCtx.fillStyle = d.color;
+        targetCtx.fillText(d.text, d.x, y);
+      });
+    }
+
+    document.addEventListener("keydown", function(e) {
+      if (e.key === "Escape" && zoomTileId) closeVideoZoom();
+    });
 
         function sendDanmaku(e) {
       e.preventDefault();
@@ -1943,15 +2062,13 @@ function openAvatarModal() {
       for (let i = 0; i < danmakuList.length; i++) danmakuList[i].x -= danmakuList[i].speed;
       danmakuList = danmakuList.filter(function(d) { return d.x > -700; });
 
-      ctx.textAlign = "left";
-    danmakuList.forEach(function(d) {
-      ctx.font = "bold " + (d.size || 20) + "px sans-serif";
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
-      ctx.lineWidth = 4;
-      ctx.strokeText(d.text, d.x, d.y);
-      ctx.fillStyle = d.color;
-      ctx.fillText(d.text, d.x, d.y);
-    });
+      drawDanmakuLayer(ctx, canvas.width, canvas.height, false);
+      // 拡大表示中は透明な弾幕キャンバスにも同じ弾幕を描く（オーバーレイに隠れないように）
+      if (zoomTileId) {
+        resizeZoomDanmaku();
+        const zc = document.getElementById("zoom-danmaku");
+        if (zc) drawDanmakuLayer(zc.getContext("2d"), zc.width, zc.height, true);
+      }
       requestAnimationFrame(gameLoop);
     }
     requestAnimationFrame(gameLoop);
