@@ -65,7 +65,7 @@ function doPost(e) {
         result = syncPeerRoomByEmail(email, req.peerId, req.userName);
         break;
       case 'leavePeerRoom':
-        leavePeerRoom(req.peerId);
+        leavePeerRoom(req.peerId, email);
         result = { success: true };
         break;
       case 'saveRoomPreset':
@@ -76,7 +76,7 @@ function doPost(e) {
         break;
       case 'logout':
         CacheService.getScriptCache().remove('AUTH_' + token);
-        if (req.peerId) leavePeerRoom(req.peerId);
+        if (req.peerId) leavePeerRoom(req.peerId, email);
         result = { success: true };
         break;
       default:
@@ -195,8 +195,8 @@ function getInitialDataByEmail(email) {
   }
 
   courses.sort(function(a, b) { return a.timestamp - b.timestamp; });
-    // 空間設定シートの読み込み（なければデフォルト2部屋）
-  // 空間設定シートの読み込み
+
+  // 空間設定シートの読み込み（なければデフォルト2部屋）
   let zones = [
     { id: 'Z01', name: '大講義室（Google Meet）', type: 'Meet', x: 100, y: 120, w: 500, h: 420, floor: '1F', meetUrl: '' },
     { id: 'Z02', name: '談話室（P2P交流）', type: 'P2P', x: 660, y: 120, w: 500, h: 420, floor: '1F', meetUrl: '' }
@@ -235,7 +235,6 @@ function getInitialDataByEmail(email) {
     }
   }
 
-  courses.sort(function(a, b) { return a.timestamp - b.timestamp; });
   return { success: true, user: { email, name: userName, userClass, isTeacher }, courses: courses, zones: zones, avatar: savedAvatar };
 }
 
@@ -308,7 +307,7 @@ function reserveCourseByEmail(email, courseId, userName) {
   } catch (e) {
     return { success: false, message: 'エラー: ' + e.message };
   } finally {
-    lock.releaseLock();
+    if (lock.hasLock()) lock.releaseLock();
   }
 }
 
@@ -344,7 +343,7 @@ function cancelCourseByEmail(email, courseId) {
   } catch (e) {
     return { success: false, message: 'エラー: ' + e.message };
   } finally {
-    lock.releaseLock();
+    if (lock.hasLock()) lock.releaseLock();
   }
 }
 
@@ -365,21 +364,87 @@ function recordEnterRoomByEmail(email, courseId) {
   }
 }
 
-function updateAttendanceByEmail(email, rowIndex, status) {
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const teacherSheet = ss.getSheetByName('教員マスタ');
-  let isTeacher = false;
-  if (teacherSheet) {
-    const tData = teacherSheet.getDataRange().getValues();
-    for (let i = 1; i < tData.length; i++) {
-      if (String(tData[i][0]).trim() === email) { isTeacher = true; break; }
-    }
-  }
-  if (!isTeacher) throw new Error('教員権限がありません。');
+// 出席区分として書き込みを許可する値（予約台帳 F列）
+const ATTENDANCE_STATUSES = ['未確定', '出席', '遅刻', '欠席'];
 
-  const reserveSheet = ss.getSheetByName('予約台帳');
-  reserveSheet.getRange(Number(rowIndex), 6).setValue(status);
-  return { success: true };
+/**
+ * 「教員マスタ」A列にメールアドレスが登録されているか（教員権限の唯一の判定方法）
+ */
+function isTeacherEmail(ss, email) {
+  const teacherSheet = ss.getSheetByName('教員マスタ');
+  if (!teacherSheet) return false;
+  const tData = teacherSheet.getDataRange().getValues();
+  for (let i = 1; i < tData.length; i++) {
+    if (String(tData[i][0]).trim() === email) return true;
+  }
+  return false;
+}
+
+function updateAttendanceByEmail(email, rowIndex, status) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(5000);
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    if (!isTeacherEmail(ss, email)) {
+      return { success: false, message: '教員権限がありません。' };
+    }
+
+    const newStatus = String(status || '').trim();
+    if (ATTENDANCE_STATUSES.indexOf(newStatus) === -1) {
+      return { success: false, message: '出席区分が不正です: [' + newStatus + ']' };
+    }
+
+    const row = Number(rowIndex);
+    if (!row || row < 2) {
+      return { success: false, message: '行番号が不正です: [' + rowIndex + ']' };
+    }
+
+    const reserveSheet = ss.getSheetByName('予約台帳');
+    if (!reserveSheet) throw new Error('「予約台帳」シートが見つかりません。');
+    if (row > reserveSheet.getLastRow()) {
+      return { success: false, message: '指定した行に予約データがありません。' };
+    }
+
+    // 予約台帳の A〜G列を確認し、「予約済」の実データ行のみを書き換え対象にする
+    const target = reserveSheet.getRange(row, 1, 1, 7).getValues()[0];
+    if (String(target[1] || '').trim() === '' || String(target[2] || '').trim() === '') {
+      return { success: false, message: '指定した行に予約データがありません。' };
+    }
+    if (String(target[4] || '').trim() !== '予約済') {
+      return { success: false, message: '「予約済」の行のみ出席を記録できます。' };
+    }
+
+    reserveSheet.getRange(row, 6).setValue(newStatus);
+    return { success: true };
+  } finally {
+    if (lock.hasLock()) lock.releaseLock();
+  }
+}
+
+const ROOM_SHEET_NAME = '在室管理';
+const ROOM_HEADERS = ['PeerID', 'メール', '名前', '最終更新'];
+
+/**
+ * 「在室管理」シートを取得する。無ければ作成し、1行目に見出し行が無ければ挿入する。
+ * （見出し行が無いシートでは走査が1行目を読まないため、peers が常に空になってしまう）
+ */
+function ensureRoomSheet(ss) {
+  let sheet = ss.getSheetByName(ROOM_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(ROOM_SHEET_NAME);
+    sheet.appendRow(ROOM_HEADERS);
+    return sheet;
+  }
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(ROOM_HEADERS);
+    return sheet;
+  }
+  const firstCell = String(sheet.getRange(1, 1).getValue() || '').trim().toLowerCase();
+  if (firstCell !== 'peerid') {
+    sheet.insertRowBefore(1);
+    sheet.getRange(1, 1, 1, ROOM_HEADERS.length).setValues([ROOM_HEADERS]);
+  }
+  return sheet;
 }
 
 function syncPeerRoomByEmail(email, peerId, userName) {
@@ -387,7 +452,7 @@ function syncPeerRoomByEmail(email, peerId, userName) {
   try {
     lock.waitLock(5000);
     const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-    const roomSheet = ss.getSheetByName('在室管理');
+    const roomSheet = ensureRoomSheet(ss);
     if (!roomSheet) return { success: false, message: '「在室管理」シートが見つかりません。', peers: [] };
 
     const data = roomSheet.getDataRange().getValues();
@@ -424,45 +489,76 @@ function syncPeerRoomByEmail(email, peerId, userName) {
   } catch (e) {
     return { success: false, message: e.message, peers: [] };
   } finally {
-    lock.releaseLock();
+    if (lock.hasLock()) lock.releaseLock();
   }
 }
 
-function leavePeerRoom(peerId) {
+/**
+ * 在室管理シートから該当 PeerID の行を削除する。
+ * email を渡した場合は「その PeerID かつそのメールアドレス」の行のみ削除する（他人の行を消せないようにするため）。
+ */
+function leavePeerRoom(peerId, email) {
   if (!peerId) return;
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const roomSheet = ss.getSheetByName('在室管理');
-  if (!roomSheet) return;
-  const data = roomSheet.getDataRange().getValues();
-  for (let i = data.length - 1; i >= 1; i--) {
-    if (String(data[i][0]).trim() === peerId) roomSheet.deleteRow(i + 1);
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(5000);
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const roomSheet = ss.getSheetByName(ROOM_SHEET_NAME);
+    if (!roomSheet) return;
+    const data = roomSheet.getDataRange().getValues();
+    for (let i = data.length - 1; i >= 1; i--) {
+      const matchPeer = String(data[i][0]).trim() === String(peerId).trim();
+      const matchEmail = !email || String(data[i][1]).trim() === email;
+      if (matchPeer && matchEmail) roomSheet.deleteRow(i + 1);
+    }
+  } finally {
+    if (lock.hasLock()) lock.releaseLock();
   }
 }
 /**
  * 教員用：空間レイアウトプリセットの保存（「空間設定」シートを上書き）
+ * 各ゾーンの meetUrl が undefined の場合は、同じ部屋IDの既存「専用MeetURL」（I列）を保持する。
  */
 function saveRoomPresetByEmail(email, zones) {
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const teacherSheet = ss.getSheetByName('教員マスタ');
-  let isTeacher = false;
-  if (teacherSheet) {
-    const tData = teacherSheet.getDataRange().getValues();
-    for (let i = 1; i < tData.length; i++) {
-      if (String(tData[i][0]).trim() === email) { isTeacher = true; break; }
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(5000);
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    if (!isTeacherEmail(ss, email)) {
+      return { success: false, message: '教員権限がありません。' };
     }
-  }
-  if (!isTeacher) throw new Error('教員権限がありません。');
+    if (!Array.isArray(zones) || zones.length === 0) {
+      return { success: false, message: '保存する部屋（ゾーン）が指定されていません。' };
+    }
 
-  let spaceSheet = ss.getSheetByName('空間設定');
-  if (!spaceSheet) {
-    spaceSheet = ss.insertSheet('空間設定');
+    let spaceSheet = ss.getSheetByName('空間設定');
+
+    // プリセット適用で各部屋の専用MeetURLが消えないよう、既存値を部屋IDごとに退避する
+    const prevMeetUrls = {};
+    if (spaceSheet) {
+      const oldData = spaceSheet.getDataRange().getValues();
+      for (let i = 1; i < oldData.length; i++) {
+        const oldId = String(oldData[i][0]).trim();
+        if (oldId) prevMeetUrls[oldId] = String(oldData[i][8] || '').trim();
+      }
+    } else {
+      spaceSheet = ss.insertSheet('空間設定');
+    }
+
+    spaceSheet.clear();
+    spaceSheet.appendRow(['部屋ID', '部屋名', '機能タイプ', 'X座標', 'Y座標', '横幅', '縦幅', '階層', '専用MeetURL']);
+    zones.forEach(function(z) {
+      const zoneId = String(z.id).trim();
+      // meetUrl が undefined → 既存値を保持 / 空文字を明示 → クリア
+      const meetUrl = (z.meetUrl === undefined) ? (prevMeetUrls[zoneId] || '') : String(z.meetUrl || '');
+      spaceSheet.appendRow([z.id, z.name, z.type, z.x, z.y, z.w, z.h, z.floor || '1F', meetUrl]);
+    });
+    return { success: true, message: '空間レイアウトを更新しました！' };
+  } catch (e) {
+    return { success: false, message: e.message };
+  } finally {
+    if (lock.hasLock()) lock.releaseLock();
   }
-  spaceSheet.clear();
-  spaceSheet.appendRow(['部屋ID', '部屋名', '機能タイプ', 'X座標', 'Y座標', '横幅', '縦幅', '階層', '専用MeetURL']);
-  zones.forEach(function(z) {
-    spaceSheet.appendRow([z.id, z.name, z.type, z.x, z.y, z.w, z.h, z.floor || '1F', z.meetUrl || '']);
-  });
-  return { success: true, message: '空間レイアウトを更新しました！' };
 }
 
 /**
@@ -614,6 +710,6 @@ function saveAvatarByEmail(email, avatarObj) {
   } catch (e) {
     return { success: false, message: e.message };
   } finally {
-    lock.releaseLock();
+    if (lock.hasLock()) lock.releaseLock();
   }
 }

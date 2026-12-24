@@ -1,0 +1,7 @@
+# macOS
+.DS_Store
+gas/.DS_Store
+
+# ログ・一時ファイル
+*.log
+*.tmp

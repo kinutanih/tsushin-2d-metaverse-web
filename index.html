@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>オンラインスクーリング＆2D教室</title>
-  <script src="https://unpkg.com"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     :root {
       --primary: #2563eb;
@@ -448,10 +448,13 @@
         } catch (e) {}
       }
 
-      // 3. P2P接続を切断
+      // 3. 在室同期タイマーの停止とP2P接続の切断
+      if (syncIntervalId) { clearInterval(syncIntervalId); syncIntervalId = null; }
       if (peer) {
         try { peer.destroy(); } catch (e) {}
       }
+      peer = null;
+      myPeerId = "";
 
       // 4. ブラウザの認証情報を消去してログイン画面へ戻す
       sessionStorage.removeItem("schooling_token");
@@ -462,6 +465,8 @@
 
     window.onload = function() {
       const params = new URLSearchParams(window.location.search);
+      debugMode = params.get("debug") === "1";
+      if (debugMode) ensureDebugOverlay();
       const urlToken = params.get("token");
       if (urlToken) {
         authToken = urlToken;
@@ -480,33 +485,47 @@
       loadData();
     };
 
-        async function callGasApi(payload) {
+        // GAS API 呼び出しの唯一の窓口（token 注入・authError 処理を集約）
+    async function callGasApi(payload) {
       payload.token = authToken;
+      let text = "";
       try {
         const response = await fetch(GAS_API_URL, {
           method: "POST",
           headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify(payload)
         });
-        const text = await response.text();
-        let res;
-        try {
-          res = JSON.parse(text);
-        } catch (parseErr) {
-          alert("GASからJSON以外の応答が返りました（URLや公開設定が「全員」になっているか確認してください）:\n" + text.substring(0, 200));
-          throw parseErr;
-        }
-        if (res.authError) {
-          sessionStorage.removeItem("schooling_token");
-          alert(res.message);
-          window.location.href = GAS_LOGIN_URL;
-          throw new Error("Auth redirect");
-        }
-        return res;
-      } catch (e) {
-        alert("通信エラー（GAS_API_URLを確認してください）: " + e.message);
-        throw e;
+        text = await response.text();
+      } catch (netErr) {
+        alert("通信エラー（GAS_API_URLを確認してください）: " + netErr.message);
+        throw netErr;
       }
+
+      let res;
+      try {
+        res = JSON.parse(text);
+      } catch (parseErr) {
+        alert("GASからJSON以外の応答が返りました（URLや公開設定が「全員」になっているか確認してください）:\n" + text.substring(0, 200));
+        throw parseErr;
+      }
+
+      if (res.authError) {
+        sessionStorage.removeItem("schooling_token");
+        authToken = "";
+        alert(res.message);
+        window.location.href = GAS_LOGIN_URL;
+        throw new Error("Auth redirect");
+      }
+      return res;
+    }
+
+    // ページ離脱時（beforeunload）専用。fetch は破棄されるため sendBeacon を使い、alert は出さない
+    function sendGasBeacon(payload) {
+      if (!authToken) return;
+      payload.token = authToken;
+      try {
+        navigator.sendBeacon(GAS_API_URL, new Blob([JSON.stringify(payload)], { type: "text/plain;charset=utf-8" }));
+      } catch (e) {}
     }
 
 
@@ -633,10 +652,16 @@
       alert(res.message); loadData();
     }
 
-    function enterRoom(courseId) {
+    async function enterRoom(courseId) {
       currentCourseObj = appData.courses.find(function(c) { return c.courseId === courseId; });
       if (!currentCourseObj) return;
-      callGasApi({ action: "recordEnterRoom", courseId: courseId });
+      try {
+        const res = await callGasApi({ action: "recordEnterRoom", courseId: courseId });
+        if (!res.success) addDanmaku("通知: 入室記録を保存できませんでした（" + res.message + "）", "#dc2626");
+      } catch (e) {
+        // 通信エラー・認証切れは callGasApi 側で通知済み。入室自体は継続する
+        console.warn("recordEnterRoom failed:", e);
+      }
       document.getElementById("room-title").textContent = currentCourseObj.title;
       const navItems = document.querySelectorAll(".nav-item");
       switchTab("metaverse", navItems[1]);
@@ -697,19 +722,25 @@
       const parent = btn.parentElement;
       parent.querySelectorAll(".att-btn").forEach(function(b) { b.disabled = true; });
       try {
-        await callGasApi({ action: "updateAttendance", rowIndex: rowIndex, status: status });
+        const res = await callGasApi({ action: "updateAttendance", rowIndex: rowIndex, status: status });
+        if (!res.success) {
+          alert("更新エラー: " + res.message);
+          parent.querySelectorAll(".att-btn").forEach(function(b) { b.disabled = false; });
+          return;
+        }
         const courseId = document.getElementById("teacher-course-select").value;
         const course = appData.courses.find(function(c) { return c.courseId === courseId; });
         const att = course.attendees.find(function(a) { return a.rowIndex === rowIndex; });
         if (att) att.attendance = status;
         renderTeacherAttendees();
       } catch (err) {
-        alert("更新エラー: " + err.message);
+        console.warn("setAttendance failed:", err);
         parent.querySelectorAll(".att-btn").forEach(function(b) { b.disabled = false; });
       }
     }
         async function applyPreset(type) {
       if (!confirm("空間レイアウトを変更しますか？（スプレッドシートの「空間設定」が上書きされます）")) return;
+      // ※ 各ゾーンの meetUrl は意図的に省略している。未指定のゾーンは GAS 側が「空間設定」I列の既存値を保持する
       let newZones = [];
       if (type === "standard") {
         newZones = [
@@ -744,6 +775,10 @@
       const res = await callGasApi({ action: "saveRoomPreset", zones: newZones });
       alert(res.message);
       if (res.success) {
+        // 既存の専用MeetURLを保持したままローカルのゾーン定義を差し替える
+        const prevMeetUrls = {};
+        zones.forEach(function(z) { prevMeetUrls[z.id] = z.meetUrl || ""; });
+        newZones.forEach(function(z) { if (z.meetUrl === undefined) z.meetUrl = prevMeetUrls[z.id] || ""; });
         zones = newZones;
         currentFloor = "1F";
         renderFloorButtons();
@@ -928,6 +963,11 @@ function openAvatarModal() {
     let myPeerId = "";
     const dataConns = {};
     const remoteUsers = {};
+    const pendingConns = {};        // 接続試行中（open 前）の DataConnection { conn, at }
+    const outgoingMediaCalls = {};  // 自分から張ったメディアコール（停止時に閉じるため保持）
+    const incomingMediaCalls = {};  // 相手から来たメディアコール
+    let lastSyncInfo = "";
+    let debugMode = false;
     let localStream = null;
     let isMicOn = false;
     let isCamOn = false;
@@ -1068,47 +1108,106 @@ function openAvatarModal() {
 
     renderFloorButtons();
 
+    let syncIntervalId = null;
+    let isSyncing = false;
+
     function initP2P() {
       if (peer || !authToken) return;
-      peer = new Peer({ config: { iceServers: [{ urls: "stun:https://google.com" }] } });
+      if (typeof Peer !== "function") {
+        addDanmaku("通知: P2P通信ライブラリ（PeerJS）を読み込めませんでした", "#dc2626");
+        return;
+      }
+      peer = new Peer({ config: { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] } });
       peer.on("open", function(id) {
         myPeerId = id;
         syncRoomWithGAS();
-        setInterval(syncRoomWithGAS, 45000);
+        if (syncIntervalId) clearInterval(syncIntervalId);
+        // 45秒間隔で在室同期（GAS側は120秒沈黙した行を削除するため、90秒以上空けないこと）
+        syncIntervalId = setInterval(syncRoomWithGAS, 45000);
       });
       peer.on("connection", function(conn) { setupDataConn(conn); });
       peer.on("call", function(call) {
         call.answer(localStream || undefined);
+        incomingMediaCalls[call.peer] = call;
         handleMediaCall(call);
       });
+      peer.on("error", function(err) {
+        // peer-unavailable は相手が退室済みのときにも発生するため通知しない
+        if (err && err.type === "peer-unavailable") return;
+        lastSyncInfo = "peer error: " + ((err && err.type) || "不明");
+        addDanmaku("通知: P2P通信エラー（" + ((err && err.type) || "不明") + "）", "#dc2626");
+      });
+      peer.on("disconnected", function() {
+        // シグナリングサーバとの接続が切れたままになると、新しい参加者を発見できなくなる
+        if (!peer || peer.destroyed) return;
+        addDanmaku("通知: P2Pシグナリングに再接続します", "#d97706");
+        try { peer.reconnect(); } catch (e) {}
+      });
+      if (debugMode) ensureDebugOverlay();
       window.addEventListener("beforeunload", function() {
-        if (myPeerId && authToken) callGasApi({ action: "leavePeerRoom", peerId: myPeerId });
+        // fetch は破棄されるため sendBeacon で退室を通知する
+        if (myPeerId) sendGasBeacon({ action: "leavePeerRoom", peerId: myPeerId });
       });
     }
 
     async function syncRoomWithGAS() {
-      if (!myPeerId || !authToken) return;
-      const myName = (appData.user && appData.user.name) ? appData.user.name : "ゲスト";
-      const res = await callGasApi({ action: "syncPeerRoom", peerId: myPeerId, userName: getDisplayName() });
-      if (!res.success) { addDanmaku("通知: " + res.message, "#dc2626"); return; }
-      res.peers.forEach(function(p) {
-        if (!dataConns[p.peerId]) {
-          const conn = peer.connect(p.peerId);
-          setupDataConn(conn);
+      if (!myPeerId || !authToken || isSyncing) return;
+      isSyncing = true;
+      try {
+        const res = await callGasApi({ action: "syncPeerRoom", peerId: myPeerId, userName: getDisplayName() });
+        if (!res.success) {
+          lastSyncInfo = "sync失敗: " + res.message;
+          addDanmaku("通知: " + res.message, "#dc2626");
+          return;
         }
-      });
+        const peers = res.peers || [];
+        lastSyncInfo = "peers=" + peers.length + " @" + new Date().toLocaleTimeString();
+        const now = Date.now();
+
+        peers.forEach(function(p) {
+          if (!p || !p.peerId) return;
+          if (dataConns[p.peerId]) return;
+          // 接続試行中のものは30秒待つ（open/close/error で消える）
+          const pending = pendingConns[p.peerId];
+          if (pending && (now - pending.at) < 30000) return;
+          // 双方から張り合った場合は setupDataConn の open で connectionId の小さい方に一本化する
+          const conn = peer.connect(p.peerId);
+          pendingConns[p.peerId] = { conn: conn, at: now };
+          setupDataConn(conn);
+        });
+      } catch (e) {
+        // 通信エラー・認証切れは callGasApi 側で通知済み
+        lastSyncInfo = "sync例外: " + (e && e.message);
+        console.warn("syncRoomWithGAS failed:", e);
+      }
+      finally { isSyncing = false; }
     }
 
         function setupDataConn(conn) {
       conn.on("open", function() {
-        dataConns[conn.peer] = conn;
+        if (pendingConns[conn.peer] && pendingConns[conn.peer].conn === conn) delete pendingConns[conn.peer];
+        const existing = dataConns[conn.peer];
+        if (existing && existing !== conn) {
+          // 双方から同時に接続した場合は、両端で同じ判定になるよう connectionId の小さい方を残す
+          const keepNew = String(conn.connectionId || "") < String(existing.connectionId || "");
+          if (!keepNew) { try { conn.close(); } catch (e) {} return; }
+          dataConns[conn.peer] = conn;
+          try { existing.close(); } catch (e) {}
+        } else {
+          dataConns[conn.peer] = conn;
+        }
         sendMyState(conn);
-        if (localStream) handleMediaCall(peer.call(conn.peer, localStream));
+        if (localStream) callPeerMedia(conn.peer, localStream);
       });
       conn.on("data", function(data) {
         if (data.type === "pos") {
+          const av = data.avatar || {};
+          // 表示名は送信側のニックネームを優先し、未設定なら送信側の name を使う
+          const remoteName = (av.nickname && String(av.nickname).trim() !== "")
+            ? String(av.nickname).trim()
+            : (data.name || "参加者");
           remoteUsers[conn.peer] = {
-            name: getDisplayName(),
+            name: remoteName,
             x: data.x,
             y: data.y,
             dirX: data.dirX || 0,
@@ -1125,12 +1224,23 @@ function openAvatarModal() {
             const msg = data.fullText || (data.sender + ": " + data.text);
             addDanmaku(msg, data.color || "#111827", data.size || 20);
           }
+        } else if (data.type === "media-off") {
+          // 相手がカメラ・画面共有を止めた（受信コールも閉じてタイルを消す）
+          removeVideoTile(conn.peer);
+          const incCall = incomingMediaCalls[conn.peer];
+          if (incCall) { try { incCall.close(); } catch (e) {} delete incomingMediaCalls[conn.peer]; }
         }
       });
       conn.on("close", function() {
+        if (pendingConns[conn.peer] && pendingConns[conn.peer].conn === conn) delete pendingConns[conn.peer];
+        // 同じ相手の別インスタンスに差し替わっている場合は、そちらの状態を消さない
+        if (dataConns[conn.peer] !== conn) return;
         delete dataConns[conn.peer];
         delete remoteUsers[conn.peer];
         removeVideoTile(conn.peer);
+      });
+      conn.on("error", function() {
+        if (pendingConns[conn.peer] && pendingConns[conn.peer].conn === conn) delete pendingConns[conn.peer];
       });
     }
 
@@ -1138,7 +1248,7 @@ function openAvatarModal() {
     function sendMyState(targetConn) {
             const payload = {
         type: "pos",
-        name: (appData.user && appData.user.name) ? appData.user.name : "ゲスト",
+        name: getDisplayName(),
         isTeacher: !!(appData.user && appData.user.isTeacher),
         x: Math.round(player.x),
         y: Math.round(player.y),
@@ -1219,12 +1329,33 @@ function openAvatarModal() {
       stopLocalMedia(true);
       localStream = stream;
       if (stream.getVideoTracks().length > 0) addVideoTile("self", "自分（配信中）", stream, true);
-      Object.keys(dataConns).forEach(function(pId) { handleMediaCall(peer.call(pId, localStream)); });
+      Object.keys(dataConns).forEach(function(pId) { callPeerMedia(pId, localStream); });
+    }
+
+    // 送信側のメディアコールを張る（停止時に閉じられるよう outgoingMediaCalls に保持する）
+    function callPeerMedia(peerId, stream) {
+      if (!peer || !stream || !peerId) return;
+      const old = outgoingMediaCalls[peerId];
+      if (old) { try { old.close(); } catch (e) {} delete outgoingMediaCalls[peerId]; }
+      const call = peer.call(peerId, stream);
+      if (!call) return;
+      outgoingMediaCalls[peerId] = call;
+      handleMediaCall(call);
     }
 
     function stopLocalMedia(keepUi) {
       if (localStream) { localStream.getTracks().forEach(function(t) { t.stop(); }); localStream = null; }
       removeVideoTile("self");
+      Object.keys(outgoingMediaCalls).forEach(function(pId) {
+        try { outgoingMediaCalls[pId].close(); } catch (e) {}
+        delete outgoingMediaCalls[pId];
+      });
+      // 送信コールを閉じるだけでは受信側にタイルが残ることがあるため、停止を明示的に通知する
+      if (!keepUi) {
+        Object.values(dataConns).forEach(function(c) {
+          if (c.open) { try { c.send({ type: "media-off" }); } catch (e) {} }
+        });
+      }
       isMicOn = false; isCamOn = false; isScreenOn = false;
       if (!keepUi) {
         document.getElementById("btn-mic").textContent = "🎤 マイクOFF";
@@ -1240,7 +1371,13 @@ function openAvatarModal() {
         addVideoTile(call.peer, rName, remoteStream, false);
         updateAudioVideoVisibility();
       });
-      call.on("close", function() { removeVideoTile(call.peer); });
+      call.on("close", function() {
+        // 同じ相手に対する新しいコールに差し替わっている場合は、そのタイルを消さない
+        const isCurrent = (outgoingMediaCalls[call.peer] === call) || (incomingMediaCalls[call.peer] === call);
+        if (outgoingMediaCalls[call.peer] === call) delete outgoingMediaCalls[call.peer];
+        if (incomingMediaCalls[call.peer] === call) delete incomingMediaCalls[call.peer];
+        if (isCurrent) removeVideoTile(call.peer);
+      });
     }
 
     function addVideoTile(id, label, stream, isMuted) {
@@ -1298,6 +1435,27 @@ function openAvatarModal() {
       });
     }
 
+
+    // ===== デバッグオーバーレイ（URL に ?debug=1 を付けたときだけ表示） =====
+    function ensureDebugOverlay() {
+      if (document.getElementById("p2p-debug")) return;
+      const div = document.createElement("div");
+      div.id = "p2p-debug";
+      div.style.cssText = "position:fixed;top:8px;right:8px;z-index:9999;background:rgba(15,23,42,0.88);color:#e2e8f0;" +
+        "font:12px/1.5 monospace;padding:8px 10px;border-radius:8px;white-space:pre;pointer-events:none;";
+      document.body.appendChild(div);
+    }
+
+    function updateDebugOverlay() {
+      const div = document.getElementById("p2p-debug");
+      if (!div) return;
+      const ids = Object.keys(remoteUsers);
+      div.textContent =
+        "myPeerId: " + (myPeerId || "(未取得)") + "\n" +
+        "dataConns: " + Object.keys(dataConns).length + " / pending: " + Object.keys(pendingConns).length + "\n" +
+        "remoteUsers: " + ids.length + (ids.length ? " [" + ids.join(", ") + "]" : "") + "\n" +
+        "sync: " + (lastSyncInfo || "(未実行)");
+    }
 
         // --- フェーズ4-1：校舎・家具のグラフィック描画関数 ---
     function drawSchoolBackground() {
@@ -1595,6 +1753,10 @@ function openAvatarModal() {
     } else { player.x = player.targetX; player.y = player.targetY; }
 
       frameCount++;
+
+      // 静止中でも約2秒ごとに位置を送る（初回 pos の取りこぼし・階層/部屋の反映漏れ対策）
+      if (frameCount % 120 === 0) sendMyState();
+      if (debugMode && frameCount % 30 === 0) updateDebugOverlay();
 
       camera.x += (player.x - camera.x) * 0.12;
       camera.y += (player.y - camera.y) * 0.12;
