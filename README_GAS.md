@@ -33,5 +33,7 @@ clasp push
 ## 更新時
 
 - コードを変更したら `clasp push` → 各デプロイの**バージョンを更新**（新規デプロイにすると URL が変わり `index.html` の書き換えが必要）
+- ⚠️ **`clasp deploy -i <id>` は使わないこと**。Apps Script API の `deployments.update` には entryPoints（ウェブアプリの実行ユーザー・公開範囲）を渡すフィールドが無く、**既存デプロイのウェブアプリ設定が消えて URL が 404 になる**。バージョン更新は必ずエディタUI（デプロイ → デプロイを管理 → 鉛筆アイコン → バージョン選択 → デプロイ）で行う
+- 万一 entryPoints が消えた場合も、同じUIで「次のユーザーとして実行」「アクセスできるユーザー」を設定し直せば **URL は変わらず復旧**する
 - 手動実行用の関数: `createManualDocs()`（生徒用・教職員用マニュアル生成）、`createMigrationDoc()`（アカウント移行手順書生成）
 - 詳細な API 契約は `.clinerules/10-api-contract.md`、変更時の検証手順は `.clinerules/40-gas-rules.md` を参照
